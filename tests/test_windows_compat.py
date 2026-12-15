@@ -141,6 +141,15 @@ class TestWindowsCompat(unittest.TestCase):
             sh_src = f.read()
         self.assertNotIn('[sys.executable, "-I", SHPACK]', sh_src)
 
+    def test_engine_movies_check_uses_utf8_and_popen_kwargs(self):
+        with open(os.path.join(ROOT, "tools", "engine", "o2n_engine.py"), encoding="utf-8") as f:
+            src = f.read()
+        block = src[src.index("def cmd_movies_check"):]
+        block = block[:block.index("\ndef ", 10)]
+        self.assertIn('"-X", "utf8"', block)
+        self.assertIn('encoding="utf-8"', block)
+        self.assertIn("**popen_kwargs()", block)
+
     def test_engine_uam_changed_resolves_windows_exe(self):
         import importlib.util
         import types

@@ -51,6 +51,7 @@ def main():
             os.path.join("python", "python.exe"),
             os.path.join("checkout", "tools", "engine", "o2n_engine.py"),
             os.path.join("checkout", "tools", "shaders", "o2n_gsfold.py"),
+            os.path.join("checkout", "tools", "host", "o2n_romfs_pack.py"),
             os.path.join("checkout", "scripts", "o2n_nso.py"),
             os.path.join("checkout", "scripts", "runtime-build-id.sh"),
             os.path.join("checkout", "build", "o2n-game.nso"),

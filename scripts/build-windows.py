@@ -448,6 +448,8 @@ def build_uam(force=False):
     run(["git", "-C", src, "fetch", "--quiet", "origin"])
     run(["git", "-C", src, "checkout", "--quiet", "--force", UAM_COMMIT])
     run(["git", "-C", src, "clean", "--quiet", "-fdx", "-e", "build"])
+    # LF source files, as the patch expects (a CRLF checkout breaks git apply).
+    extract_lf_tree(src)
     run(["git", "-C", src, "apply", patch])
     # uam --o2n-id prints this source identity (not tracked: git clean removes it).
     with open(os.path.join(src, "source", "o2n_id.h"), "w", encoding="utf-8", newline="\n") as f:
