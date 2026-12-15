@@ -159,13 +159,26 @@ def base_env():
 
 
 def extract_lf_tree(path):
-    """Rewrite a git checkout's tracked files from its HEAD blobs (no CRLF
-    filters), so a previous CRLF checkout is normalized too."""
+    """Rewrite a git checkout's tracked regular files from its HEAD blobs (no
+    CRLF filters), so a previous CRLF checkout is normalized too. Symlinks
+    (git archive stores them as entries Git for Windows may have checked out
+    as plain files or directories) are left alone."""
     os.makedirs(TMP_DIR, exist_ok=True)
     zp = os.path.join(TMP_DIR, "tree-%s.zip" % hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:8])
     run(["git", "-C", path, "archive", "--format=zip", "-o", zp, "HEAD"])
     with zipfile.ZipFile(zp) as zf:
-        zf.extractall(path)
+        for info in zf.infolist():
+            if info.is_dir() or ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                continue
+            target = os.path.join(path, *info.filename.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            try:
+                if os.path.exists(target):
+                    os.chmod(target, 0o666)
+                with zf.open(info) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except (PermissionError, IsADirectoryError):
+                pass  # a symlink or read-only path of the checkout left as it is
     os.remove(zp)
 
 
