@@ -23,10 +23,10 @@
    the terminator). */
 #define O2N_ROMFS_HIDE_MAX 16
 #define O2N_GAME_LOG_MAX 4
-#define O2N_PROBE_MAX 4
-/* Probe veneers: the probes, the present gate (present_gate) and the scene
-   GPU time (scene_gpu_time). */
-#define O2N_PROBE_SLOTS (O2N_PROBE_MAX + 2)
+#define O2N_PROBE_MAX 8
+/* Probe veneers: the probes, the present gate (present_gate), the scene
+   GPU time (scene_gpu_time) and the frame steps (frame_steps). */
+#define O2N_PROBE_SLOTS (O2N_PROBE_MAX + 3)
 /* Option sets (game.ini "option" lines): how many, and the longest name and
    label (bytes with the terminator). */
 #define O2N_OPTION_MAX 48
@@ -37,17 +37,27 @@
 
 #define O2N_SD_ROOT "sdmc:/switch/ounce2nx"
 #define O2N_GAMES_DIR O2N_SD_ROOT "/games"
+/* Shared logs: a title that did not find its folder, and titles built
+   before each game had its own (O2N_GAME_LOG_DIR). */
 #define O2N_LOG_DIR O2N_SD_ROOT "/logs"
+/* In a game's folder: its logs and captures (o2n_log_dir). */
+#define O2N_GAME_LOG_DIR "logs"
+/* In a game's folder: starts the draw dump when present ("after M frames
+   N", nvn_dk.c). */
+#define O2N_DRAWDUMP_NAME "drawdump.txt"
 /* In a game's folder: each module the game loads with nn::ro, kept once as
    <build ID>.nro for the PC shader extractor (src/runtime/ro.c,
    scripts/sdftp.py pull-modules). */
 #define O2N_MODULE_DIR "modules"
 /* Compute shader tests run by the NVN self-test when present (nvn_cstest.c). */
 #define O2N_CSTEST_DIR O2N_SD_ROOT "/cstest"
-/* Starts the draw dump when present ("after M frames N", nvn_dk.c). */
+/* The draw dump request of titles built before O2N_DRAWDUMP_NAME, still
+   read when the game's folder has none. */
 #define O2N_DRAWDUMP_FILE O2N_SD_ROOT "/drawdump.txt"
 #define O2N_SETTINGS_NAME "settings.ini"
 #define O2N_GAME_INFO_NAME "game.ini"
+/* In a game's folder: the shaders earlier runs loaded (nvn_dk.c). */
+#define O2N_WARM_NAME "shaders-warm.txt"
 
 #define O2N_CONFIG_VERSION 3
 /* retry_stop: consecutive failures of one IPC command after which the game
@@ -61,8 +71,8 @@
    (full) or one of these. Larger textures with a mip chain are drawn from
    their first level that fits, and the memory of the levels above it is
    given back (nvn.c tex_cut). */
-#define O2N_TEXTURE_SIZE_COUNT 3u
-extern const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT]; /* 2048, 1024, 512 */
+#define O2N_TEXTURE_SIZE_COUNT 5u
+extern const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT]; /* 2048, 1024, 512, 256, 128 */
 /* The recording buffer an application hands am (libnx, switchbrew: 0x6000000). */
 #define O2N_VIDEO_CAPTURE_BYTES 0x6000000ull
 
@@ -280,15 +290,25 @@ typedef struct {
                               below the render size */
 } O2nSceneChoice;
 /* The render sizes a game can offer, largest first (o2n_render_sizes). */
-#define O2N_RENDER_SIZE_MAX 9
+#define O2N_RENDER_SIZE_MAX 12
 typedef struct {
     uint16_t w, h;
 } O2nSize;
 
 enum { O2N_BARRIER_L2_OFF = 0, O2N_BARRIER_L2_ON = 1, O2N_BARRIER_L2_ALTERNATE = 2 };
 enum { O2N_BIND_CACHE_OFF = 0, O2N_BIND_CACHE_ON = 1, O2N_BIND_CACHE_ALTERNATE = 2 };
+enum { O2N_GS_FOLD_OFF = 0, O2N_GS_FOLD_ON = 1, O2N_GS_FOLD_ALTERNATE = 2 };
+enum { O2N_LOCK_SPIN_OFF = 0, O2N_LOCK_SPIN_ON = 1, O2N_LOCK_SPIN_ALTERNATE = 2 };
+enum {
+    O2N_NVN_ASK_DRIVER = 0,
+    O2N_NVN_ASK_REMEMBER = 1,
+    O2N_NVN_ASK_SPILL = 2,
+    O2N_NVN_ASK_ALTERNATE = 3
+};
 enum { O2N_TILED_CACHE_OFF = 0, O2N_TILED_CACHE_ON = 1, O2N_TILED_CACHE_ALTERNATE = 2 };
 enum { O2N_CLEAR_SKIP_ON = 0, O2N_CLEAR_SKIP_OFF = 1, O2N_CLEAR_SKIP_ALTERNATE = 2 };
+enum { O2N_SYNC_AHEAD_OFF = 0, O2N_SYNC_AHEAD_ON = 1, O2N_SYNC_AHEAD_ALTERNATE = 2 };
+enum { O2N_RENDER_COND_ON = 0, O2N_RENDER_COND_OFF = 1, O2N_RENDER_COND_ALTERNATE = 2 };
 enum { O2N_CACHED_POOLS_UNCACHED = 0, O2N_CACHED_POOLS_CACHED = 1 };
 enum { O2N_DITHER_KEEP = 0, O2N_DITHER_FLAT = 1 };
 enum { O2N_TS_NS = 0, O2N_TS_RAW = 1 };
@@ -426,6 +446,58 @@ typedef struct {
        sets bind_cache_bad_line; the boot refuses. */
     uint32_t bind_cache;
     uint32_t bind_cache_bad_line;
+    /* gpu_gs_fold = off | on | alternate: whether a draw through a
+       pass-through geometry shader whose viewport mask and layer come only
+       from uniform buffers is sent once for each viewport it goes to, with
+       no geometry stage (O2N_GS_FOLD_*, o2n/gsfold.h; the shaders listed in
+       the pack's shaders.gsfold). On by default. alternate switches with
+       every frame pacing summary, like gpu_barrier_l2. An invalid line sets
+       gs_fold_bad_line; the boot refuses. */
+    uint32_t gs_fold;
+    uint32_t gs_fold_bad_line;
+    /* lock_spin = off | on | alternate: whether the call gate, before the
+       kernel's wait for a game lock (svcArbitrateLock), checks the lock word
+       for a few microseconds in case its owner frees it (O2N_LOCK_SPIN_*,
+       o2n/lockspin.h). Off by default. alternate switches with every frame
+       pacing summary, after the gpu_ switches. An invalid line sets
+       lock_spin_bad_line; the boot refuses. */
+    uint32_t lock_spin;
+    uint32_t lock_spin_bad_line;
+    /* nvn_command_ask = driver | remember | spill | alternate: what the
+       recorder asks a game's command memory callback for (O2N_NVN_ASK_*,
+       o2n/nvn_cmd.h). driver (the default): what the Switch 2 driver asks.
+       remember: the first ask after the game sets up a command buffer again
+       is for what its last round wrote. spill: a command buffer the game
+       finalized and set up again goes on in the runtime's own memory
+       instead of asking. alternate: spill and driver in turns, switching
+       with every frame pacing summary. An invalid line sets
+       nvn_command_ask_bad_line; the boot refuses. */
+    uint32_t nvn_command_ask;
+    uint32_t nvn_command_ask_bad_line;
+    /* nvn_command_min = 512 | 1024 | 2048 | 4096 | 8192 | 16384: the
+       device's least command memory (COMMAND_BUFFER_MIN_COMMAND_SIZE) and
+       the least the recorder asks a game's command memory callback for, in
+       bytes (0 when not set: 512, the Switch 2 driver's). A game that sets
+       its command buffers up from that size gets larger first blocks and
+       calls its callback less. An invalid line sets
+       nvn_command_min_bad_line; the boot refuses. */
+    uint32_t nvn_command_min;
+    uint32_t nvn_command_min_bad_line;
+    /* present_pacing = off | on: whether the game thread that presents
+       sleeps after each present, so that its next frame begins later and
+       its picture reaches the display with less wait (nvn.c present_pace).
+       Off by default. An invalid line sets present_pacing_bad_line; the
+       boot refuses. */
+    bool present_pacing;
+    uint32_t present_pacing_bad_line;
+    /* gpu_swapchain_images = game | 2 | 3 | 4 (0 game, the default: as many
+       screen images as the game's window has textures, 2 or 3; else that
+       many): with fewer, a finished picture waits less in line before it is
+       shown, and a late frame shows the last picture once more sooner; with
+       more, the present waits less often for the display to give an image
+       back. A bad value sets swapchain_images_bad_line; the boot refuses. */
+    uint32_t swapchain_images;
+    uint32_t swapchain_images_bad_line;
     /* gpu_clear_skip = on | off | alternate: whether a clear that repeats
        the last one exactly (same targets, values and masks, a scissor
        inside the earlier one, nothing that writes memory in between, one
@@ -443,6 +515,28 @@ typedef struct {
        async_submit_bad_line; the boot refuses. */
     uint32_t async_submit_off;
     uint32_t async_submit_bad_line;
+    /* gpu_sync_ahead = off | on | alternate: whether a sync wait the present
+       gate's thread makes in a frame that is not shown, for a fence a shown
+       frame queued, is answered once the service thread has run that
+       fence, before the GPU has passed it (O2N_SYNC_AHEAD_*): the game
+       prepares the frame that is not shown while the GPU still draws the
+       shown one. Only for a game whose frames that are not shown write
+       nothing the GPU still reads (docs/architecture.md, "Sync waits
+       answered ahead"). Off by default. alternate switches with every
+       frame pacing summary, like gpu_barrier_l2. An invalid line sets
+       sync_ahead_bad_line; the boot refuses. */
+    uint32_t sync_ahead;
+    uint32_t sync_ahead_bad_line;
+    /* gpu_render_condition = on | off | alternate: whether the game's
+       conditional rendering (nvnCommandBufferSetRenderEnableConditional:
+       its occlusion tests) reaches the GPU (O2N_RENDER_COND_*). On by
+       default. Off draws everything, as when the call was not supported:
+       to tell whether a picture fault comes from the condition.
+       alternate switches with every frame pacing summary, like
+       gpu_barrier_l2. An invalid line sets render_cond_bad_line; the boot
+       refuses. */
+    uint32_t render_cond;
+    uint32_t render_cond_bad_line;
     /* gpu_tiled_cache = off | on | alternate: whether the game's
        nvnCommandBufferSetTiledCacheAction calls reach the GPU's tiled cache
        (binning) (O2N_TILED_CACHE_*). off drops them, as deko3d never turns
@@ -537,6 +631,19 @@ typedef struct {
     uint64_t present_gate_keep[O2N_PGATE_KEEP_MAX];
     uint32_t present_gate_keep_n;
     uint32_t present_gate_keep_bad_line;
+    /* frame_steps = <module>+0x<offset> 0x<word there> x<n> [max<k>] [note]:
+       an instruction that runs once at the start of each frame in which the
+       profile's code runs the game's step several times (o2n/pgate.h). Just
+       before it runs, the runtime sets x<n> (x0..x15) to the steps of this
+       frame, or to 0 for a frame the present gate began as not shown. With
+       bits 32 and up of x<n> set, the profile's code asks something else
+       there (O2N_STEPS_ASK_NOW, O2N_STEPS_ASK_ONE).
+       max<k>: the most steps, 1 to O2N_PGATE_KMAX; 0 when not given. An
+       invalid or second line sets frame_steps_bad_line; the boot refuses. */
+    O2nPatch frame_steps;
+    uint8_t frame_steps_reg, frame_steps_kmax;
+    bool has_frame_steps;
+    uint32_t frame_steps_bad_line;
     /* scene_gpu_time = <module>+0x<offset> 0x<word there> x<n>
        [over <p>/<n> under <p>/<n> hold <p>] [note]: an instruction of the
        game's dynamic-resolution controller that reads a frame's GPU time in
@@ -585,6 +692,17 @@ typedef struct {
        run that upscaler there instead (nvn_dk.c scene_stretch). A bad line
        sets option_bad_line. */
     bool scene_upscale;
+    /* scene_fxaa = [@<option>] on: the runtime's FXAA runs on the scene
+       before its upscale, in the DLSS stand-in (on the network's input
+       before its copy or upscale, nvn_dk.c dlss_upscale) and in place of
+       the game's stretch of a lowered scene (nvn_dk.c scene_stretch; the
+       runtime's bilinear pass when no upscaler is chosen); always, or with
+       an option only while it is on (scene_fxaa_opt, the option's index +
+       1). Once; a bad line, or an option not declared above it, sets
+       scene_fxaa_bad_line; the boot refuses. */
+    bool scene_fxaa;
+    uint32_t scene_fxaa_opt;
+    uint32_t scene_fxaa_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */
@@ -602,8 +720,8 @@ size_t o2n_option_group_len(const char *name);
 bool o2n_option_same_group(const char *a, const char *b);
 /* The render sizes gi offers, largest first, written to out (cap entries):
    1280x720 and the 16:9 sizes 1152x648, 1024x576, 960x540, 864x486,
-   768x432, 640x360, 512x288 and 416x234 that lie a whole number of
-   size_step steps below 1280x720, the same number across and down. Only
+   768x432, 704x396, 640x360, 576x324, 512x288, 448x252 and 416x234 that lie
+   a whole number of size_step steps below 1280x720, the same number across and down. Only
    1280x720 without size_step. Returns the count. */
 uint32_t o2n_render_sizes(const O2nGameInfo *gi, O2nSize *out, uint32_t cap);
 /* The index in that list of the largest size not above w x h on either
@@ -621,6 +739,9 @@ uint32_t o2n_present_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
    own stretch of its scene: the upscale group member cfg's upscaling names,
    when its value names one and gi has scene_upscale; else O2N_UP_NONE. */
 uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
+/* Whether the runtime's FXAA runs before the scene's upscale (scene_fxaa):
+   its line without an option, or with its option on in cfg. */
+bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg);
 /* Whether gi can change the scene size while the game runs: a dyn site
    (the game's own controller), a ranked size, a scene_gpu_time hook (the
    game's controller fed the GPU time) or a live site (the runtime's own
@@ -642,6 +763,12 @@ bool o2n_scene_choice(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
    ("option = up:fsr1 on ..."), else none. Boot and the settings app call
    it after loading both files. */
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi);
+/* Reset to defaults: deletes the settings file at path (a game without one
+   starts with the defaults, as after a fresh install, and follows its
+   profile's defaults when they change), then sets cfg to what loading would
+   give now: the defaults, and gi's (NULL: none) on top. False, and cfg left
+   as it was, when the file is there and cannot be deleted. */
+bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path);
 
 /* The name of the removed profile key gone_key (O2nGameInfo), and in *why
    what replaced it. */
