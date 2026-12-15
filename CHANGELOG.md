@@ -3,6 +3,28 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.5-r2-win
+
+Second performance revision of the Windows build 0.1.5, on top of
+`0.1.5-r1-win`: faster shader translation. The Switch runtime, shader compiler
+source, shader source ID (`5b915a8c7a831351`) and pack format are unchanged,
+so titles, shader packs and work folders remain valid.
+
+### Improved
+
+- Shader pack translation now does each chunk's file work (writing its shader
+  inputs, compressing its GLSL and removing its inputs) in the same worker
+  task as its translator, in chunks of 300 shaders. While one group of
+  translators runs, other workers prepare or finish their own chunks instead
+  of every translator waiting for a shared input-writing pass or for the
+  slowest translator of a batch. Translated GLSL, JSON and failed-shader
+  lists are identical to the previous code, and a stopped pass still
+  continues from its last finished chunk.
+- In the build machine's simulation the new pipeline was about 32% faster;
+  the gain on a real build depends on how long translators wait for file work
+  on that machine. A 305-shader real translation/compile test finished with
+  305 ok and 0 failed.
+
 ## 0.1.5-r1-win
 
 Performance revision of the Windows build 0.1.5. The Switch runtime, shader
