@@ -3,19 +3,19 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
-## 0.1.4.1-win
+## 0.1.5-win
 
-The native Windows build, synced with upstream Ounce2NX v0.1.4.1. Build your
+The native Windows build, synced with upstream Ounce2NX v0.1.5. Build your
 titles and shader packs again for this version.
 
 ### New
 
-- Everything from upstream v0.1.3, v0.1.4 and v0.1.4.1: **Texture detail**,
-  FXAA for DLSS games, more render sizes, **Remove…** and uninstalling games
-  from the SD card, per-game logs, Capcom RE Engine KPKA and Unreal Engine
-  `.pak` shader archives, lower input lag, faster Mario Tennis Fever, and the
-  stuck tower stage fix.
-- A Windows CI job builds, tests and uploads the portable zip and toolkit.
+- Everything from upstream v0.1.5: experimental Donkey Kong Bananza support
+  (overclocking required), the 4th CPU core setting, RAM compression, faster
+  copies of games with many data files, the reworked Mario Tennis Fever fps
+  limiter, movie-pack checks and re-encoding resume, and the desktop app
+  updates.
+- A Windows CI job builds, tests and uploads the portable zip and toolkits.
 
 ### Fixed (Windows)
 
@@ -26,10 +26,80 @@ titles and shader packs again for this version.
 - `scripts/build-windows.py` finds devkitPro inside MSYS2
   (`<msys2>\opt\devkitpro`, such as `K:\msys64`), quotes paths passed to
   hacBrewPack's make, normalizes external git checkouts to LF so license
-  checks match, and always lets `make app` decide whether the Switch runtime
-  and settings app are stale.
+  checks match, skips git symlink entries there, checks MSYS2's cmake/ninja,
+  refuses checkout paths with spaces, and always lets `make app` decide
+  whether the Switch runtime and settings app are stale.
 - Shader pack builds run `o2n_gsfold.py` with UTF-8 and without a console
   window flash.
+
+## 0.1.5
+
+Build your games again with this version.
+
+### New
+
+- Experimental Donkey Kong Bananza support, overclocking required.
+- Mario Tennis Fever: the reworked fps limiter is back.
+- Dynamic resolution recovers faster after a heavy scene.
+- A 4th CPU core setting for every game: the runtime, or the runtime and
+  the game, can use the console's fourth core.
+- RAM compression setting: when memory runs short, memory the game is not
+  using is packed away, so large games fit in the Switch 1's memory.
+- Games with tens of thousands of data files are packed into a few big
+  files on the SD card, so copying them is much faster.
+- Desktop app: the movie pack is checked for missing movies.
+- Desktop app: missing shader packs and movie packs are shown as a
+  warning.
+- Desktop app: games show their version, such as "Version 1.1.1".
+- Desktop app: games that need overclocking are listed separately.
+- Desktop app: the shader pack build shows how long it has left.
+- Desktop app: the movie pack build shows how long it has left.
+- Desktop app: movie re-encoding picks up where it left off.
+- Desktop app: experimental games are shown by default and can be hidden in
+  Settings.
+
+### Improved
+
+- Less CPU work for every frame, and the CPU and GPU wait on each other
+  less.
+- Fewer hitches while a game streams in data or runs low on memory.
+- Shaders load faster from the SD card.
+
+### Fixed
+
+- Mario Tennis Fever: game work queued in a frame that was not shown was
+  lost. After Play again, this made the talking flower in the corner of a
+  match too big for its box.
+- Dynamic resolution got stuck at the lowest resolution.
+- Crash reports were garbled when several threads crashed at the same
+  time.
+- Stray effects and wrong colours where a game draws only some colour
+  channels.
+- Several freezes and crashes when memory runs out during loading.
+- Textures that could turn white when a game loads a large area.
+- A rare freeze while a game loads.
+- More Switch 2 graphics features work, where they used to do nothing or
+  crash a game.
+- Desktop app: pressing Stop showed an empty error message.
+- Desktop app: tasks started together could show the wrong busy state.
+- Desktop app: Stop could be ignored while a task was starting.
+- Desktop app: Setup showed outdated runtime info after switching
+  checkouts.
+
+### Changed
+
+- Desktop app: movies are always re-encoded to at most 1280x720 and 30
+  fps, and the size and frame rate choices are gone. A movie pack made
+  with other options is marked for re-encoding.
+- Desktop app: the handheld clock choices are System Default and Default
+  RAM 1600.
+
+### Removed
+
+- Desktop app: the New game button. Every game needs patches made for it,
+  which the app cannot make.
+
+
 
 ## 0.1.4.1
 
