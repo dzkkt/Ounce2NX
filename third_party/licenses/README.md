@@ -22,6 +22,7 @@ the fetched sources do carry, beside each build ([docs/licences.md](../../docs/l
 | `switch-tools.txt` | switchbrew/switch-tools `v1.13.1` `COPYING` |
 | `cJSON.txt` | switchbrew/switch-tools `v1.13.1` `src/cJSON.c`, lines 1-21 |
 | `hacBrewPack-ConvertUTF.txt` | hacBrewPack `1a5f378c1b57` `src/ConvertUTF.c`, lines 1-21 |
+| `mimalloc.txt` | microsoft/mimalloc `v2.5.5` `LICENSE` |
 | `Gommon.txt` | GreemDev/Gommon `222084874ac4` (the commit Gommon 2.8.1.2 names) `LICENSE` |
 | `Humanizer.txt` | Humanizr/Humanizer `90f0cb1d7427` (the commit Humanizer 3.0.10 names) `license.txt` |
 | `MsgPack-Cli.txt` | msgpack/msgpack-cli `1.0.1` `LICENSE.txt` |

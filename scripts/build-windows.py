@@ -52,6 +52,13 @@ PY_SHA256 = "590dfcbe3a34c07301e6332e13e2188b98655cd072b08afa45a7998dc4c22bc5"
 
 UAM_URL = "https://github.com/devkitPro/uam"
 UAM_COMMIT = "5a5afc2bae8b55409ab36ba45be63fcb73f68993"
+MIMALLOC_VERSION = "2.5.5"
+MIMALLOC_URL = f"https://github.com/microsoft/mimalloc/archive/refs/tags/v{MIMALLOC_VERSION}.tar.gz"
+MIMALLOC_SHA256 = "cf085da70eec8f57ff8e82b48c537de07351302152c5bd313fa71e6e7fbf4d52"
+# True: --uam and --all build o2n-uam.exe with mimalloc. Passed the
+# scripts/bench-uam.py gates (330 shaders: outputs identical, 18.1% faster
+# total, peak RAM +6.7% max / +5.4% mean, both within the 10% limit).
+UAM_MIMALLOC_DEFAULT = True
 
 HBP_URL = "https://github.com/gayhearts/hacBrewPack"
 HBP_COMMIT = "1a5f378c1b5747c603f4a50a4a97d86cc7c05fd4"
@@ -428,14 +435,50 @@ def fetch_gui_deps():
 
 # --- build targets ----------------------------------------------------------
 
+def _extract_mimalloc():
+    tar = download(MIMALLOC_URL, os.path.join(CACHE_DIR, f"mimalloc-v{MIMALLOC_VERSION}.tar.gz"),
+                   MIMALLOC_SHA256)
+    mi_dir = os.path.join(ROOT, "external", "mimalloc-src")
+    if os.path.isdir(mi_dir):
+        shutil.rmtree(mi_dir)
+    os.makedirs(mi_dir, exist_ok=True)
+    with tarfile.open(tar, "r:gz") as tf:
+        for member in tf.getmembers():
+            parts = member.name.split("/", 1)
+            if len(parts) < 2 or not parts[1]:
+                continue
+            member.name = parts[1]
+            tf.extract(member, mi_dir)
+    return mi_dir
+
+
 def build_uam(force=False):
+    _build_uam(force, UAM_MIMALLOC_DEFAULT, "o2n-uam.exe")
+
+
+def build_uam_mimalloc(force=False):
+    _build_uam(force, True, "o2n-uam-mi.exe")
+
+
+def _build_uam(force, use_mimalloc, out_name):
     patch = os.path.join(ROOT, "tools", "shaders", "uam", "o2n-uam.patch")
-    out_bin = os.path.join(ROOT, "external", "bin", "o2n-uam.exe")
-    stamp = stamp_of(UAM_COMMIT, [patch])
-    if not is_stale(out_bin, out_bin + ".stamp", stamp, force):
-        print(f"build-windows: o2n-uam.exe already built ({out_bin})", flush=True)
+    wrap_src = os.path.join(ROOT, "tools", "shaders", "uam", "o2n_mi_wrap.c")
+    out_bin = os.path.join(ROOT, "external", "bin", out_name)
+    # The source id stamped into the binary and printed by --o2n-id: the same
+    # for both allocators, so shader work dirs and changes.json agree.
+    uam_id = stamp_of(UAM_COMMIT, [patch])
+    if use_mimalloc:
+        build_key = stamp_of(
+            f"{uam_id} mimalloc-{MIMALLOC_VERSION} {MIMALLOC_SHA256} tls-init",
+            [patch, wrap_src])
+    else:
+        build_key = stamp_of(f"{uam_id} allocator=crt", [patch])
+    stamp_file = out_bin + ".build-stamp"
+    if not is_stale(out_bin, stamp_file, build_key, force):
+        print(f"build-windows: {out_name} already built ({out_bin})", flush=True)
         return
-    print("build-windows: building external/bin/o2n-uam.exe", flush=True)
+    kind = f"mimalloc {MIMALLOC_VERSION}" if use_mimalloc else "CRT allocator"
+    print(f"build-windows: building external/bin/{out_name} ({kind})", flush=True)
     w64 = ensure_w64devkit()
     wfb = ensure_winflexbison()
     venv = ensure_build_venv()
@@ -447,13 +490,13 @@ def build_uam(force=False):
         run(["git", "clone", "--quiet", UAM_URL, src])
     run(["git", "-C", src, "fetch", "--quiet", "origin"])
     run(["git", "-C", src, "checkout", "--quiet", "--force", UAM_COMMIT])
-    run(["git", "-C", src, "clean", "--quiet", "-fdx", "-e", "build"])
+    run(["git", "-C", src, "clean", "--quiet", "-fdx", "-e", "build", "-e", "build-mi"])
     # LF source files, as the patch expects (a CRLF checkout breaks git apply).
     extract_lf_tree(src)
     run(["git", "-C", src, "apply", patch])
     # uam --o2n-id prints this source identity (not tracked: git clean removes it).
     with open(os.path.join(src, "source", "o2n_id.h"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f'#define O2N_UAM_ID "{stamp}"\n')
+        f.write(f'#define O2N_UAM_ID "{uam_id}"\n')
 
     e = base_env()
     e["PATH"] = os.pathsep.join([w64, wfb, vscripts, r"C:\Windows\System32", r"C:\Windows"])
@@ -462,16 +505,44 @@ def build_uam(force=False):
     e["AR"] = os.path.join(w64, "ar.exe")
     e["STRIP"] = os.path.join(w64, "strip.exe")
 
-    bdir = os.path.join(src, "build")
+    bdir = os.path.join(src, "build-mi" if use_mimalloc else "build")
     if force and os.path.isdir(bdir):
         shutil.rmtree(bdir)
+    setup_args = [
+        os.path.join(vscripts, "meson.exe"), "setup", "--buildtype=release",
+        "-Dc_link_args=-static -static-libgcc",
+        "-Dcpp_link_args=-static -static-libgcc -static-libstdc++",
+    ]
+    if use_mimalloc:
+        obj_dir = os.path.join(src, "o2n-mi-obj")
+        if os.path.isdir(obj_dir):
+            shutil.rmtree(obj_dir)
+        os.makedirs(obj_dir)
+        mi_dir = _extract_mimalloc()
+        mi_inc = os.path.join(mi_dir, "include").replace("\\", "/")
+        gcc = os.path.join(w64, "gcc.exe")
+        mi_obj = os.path.join(obj_dir, "mimalloc.o")
+        wrap_obj = os.path.join(obj_dir, "o2n_mi_wrap.o")
+        # w64devkit uses msvcrt: without MI_MINGW_UCRT64 mimalloc 2.5.5 on
+        # MinGW registers both a TLS callback and a constructor, running
+        # process init three times (and leaving a stray newline on stderr).
+        # The define only selects the TLS-callback init path.
+        run([gcc, "-O2", "-DNDEBUG", "-DMI_MINGW_UCRT64=1", f"-I{mi_inc}", "-c",
+             os.path.join(mi_dir, "src", "static.c").replace("\\", "/"), "-o", mi_obj], env=e)
+        run([gcc, "-O2", "-DNDEBUG", f"-I{mi_inc}", "-c",
+             wrap_src.replace("\\", "/"), "-o", wrap_obj], env=e)
+        wraps = [f"-Wl,--wrap={s}" for s in ("malloc", "calloc", "realloc", "free",
+                                             "strdup", "_strdup", "_msize")]
+        objs = [wrap_obj.replace("\\", "/"), mi_obj.replace("\\", "/")]
+        c_link = " ".join(["-static", "-static-libgcc"] + wraps + objs)
+        cpp_link = " ".join(["-static", "-static-libgcc", "-static-libstdc++"] + wraps + objs)
+        # Link flags change with the objects: start from a clean build dir.
+        if os.path.isdir(bdir):
+            shutil.rmtree(bdir)
+        setup_args += [f"-Dc_link_args={c_link}", f"-Dcpp_link_args={cpp_link}"]
+    setup_args += [bdir, src]
     if not os.path.isfile(os.path.join(bdir, "build.ninja")):
-        run([
-            os.path.join(vscripts, "meson.exe"), "setup", "--buildtype=release",
-            "-Dc_link_args=-static -static-libgcc",
-            "-Dcpp_link_args=-static -static-libgcc -static-libstdc++",
-            bdir, src,
-        ], env=e)
+        run(setup_args, env=e)
     epoch = run(["git", "-C", src, "show", "-s", "--format=%ct", "HEAD"], capture=True).stdout.strip()
     e["SOURCE_DATE_EPOCH"] = epoch
     run([os.path.join(vscripts, "ninja.exe"), "-C", bdir], env=e)
@@ -500,13 +571,17 @@ def build_uam(force=False):
                     f.write(line + "\n")
     shutil.copy2(built, out_bin + ".tmp")
     os.replace(out_bin + ".tmp", out_bin)
+    # .stamp names the source id (for .history and tools.json's uam_ids);
+    # .build-stamp tells this script when the binary needs building again.
     with open(out_bin + ".stamp", "w", encoding="utf-8", newline="\n") as f:
-        f.write(stamp + "\n")
+        f.write(uam_id + "\n")
+    with open(stamp_file, "w", encoding="utf-8", newline="\n") as f:
+        f.write(build_key + "\n")
     got_id = run([out_bin, "--o2n-id"], capture=True).stdout.strip()
-    if got_id != stamp:
-        die(f"built {out_bin} printed --o2n-id '{got_id}', expected '{stamp}'")
+    if got_id != uam_id:
+        die(f"built {out_bin} printed --o2n-id '{got_id}', expected '{uam_id}'")
     check_pe(out_bin)
-    print(f"build-windows: built {out_bin} (id {got_id})", flush=True)
+    print(f"build-windows: built {out_bin} (id {got_id}, {kind})", flush=True)
 
 
 def build_hacbrewpack(force=False):
@@ -1007,6 +1082,8 @@ def main():
     ap = argparse.ArgumentParser(description="Build Ounce2NX native Windows x86-64")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--uam", action="store_true")
+    ap.add_argument("--uam-mimalloc", action="store_true",
+                    help="also build external/bin/o2n-uam-mi.exe with mimalloc")
     ap.add_argument("--hacbrewpack", action="store_true")
     ap.add_argument("--switch-tools", action="store_true")
     ap.add_argument("--mtp", action="store_true")
@@ -1027,13 +1104,15 @@ def main():
         a.switch_runtime = not a.skip_switch_runtime
         a.gui = a.toolkit = a.bundle = True
 
-    if not any((a.uam, a.hacbrewpack, a.switch_tools, a.mtp, a.xlate,
+    if not any((a.uam, a.uam_mimalloc, a.hacbrewpack, a.switch_tools, a.mtp, a.xlate,
                 a.switch_runtime, a.gui, a.toolkit, a.bundle)):
         ap.print_help()
         return 2
 
     if a.uam:
         build_uam(a.force)
+    if a.uam_mimalloc:
+        build_uam_mimalloc(a.force)
     if a.hacbrewpack:
         build_hacbrewpack(a.force)
     if a.switch_tools:

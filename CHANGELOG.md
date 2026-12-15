@@ -3,6 +3,37 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.5-r1-win
+
+Performance revision of the Windows build 0.1.5. The Switch runtime, shader
+compiler source, shader source ID (`5b915a8c7a831351`) and pack format are
+unchanged, so titles, shader packs and work folders from 0.1.5-win remain
+valid; no rebuild is forced.
+
+### Improved
+
+- Shader pack builds read and hash each GLSL source once, in parallel across
+  worker threads, and pass the hashes to the cache-check and compile stages.
+  Previously each source could be unpacked and hashed up to three times, with
+  the first pass running on a single CPU core. Compiled output is unchanged;
+  continued and repeated builds prepare faster (a first full build is still
+  mostly uam compile time).
+- The Windows shader compiler (`o2n-uam.exe`) now links mimalloc 2.5.5
+  statically through a small linker-wrapper shim
+  (`tools/shaders/uam/o2n_mi_wrap.c`). Pointers allocated by the CRT are
+  returned to the CRT allocator, so mixed allocations remain safe, and no
+  extra DLL is needed.
+- In a 330-shader benchmark from an existing work folder (30 largest plus 300
+  random shaders), compiled `.dksh` files, return codes and output matched
+  byte for byte, total wall time was 18.1% faster, and peak RAM rose 6.7% at
+  most (5.4% on average), within the 10% limit.
+- Added `scripts/bench-uam.py` to compare two `o2n-uam` binaries on a work
+  folder, and `python scripts/build-windows.py --uam-mimalloc` to build a
+  separate `external/bin/o2n-uam-mi.exe` for experiments.
+- On a real Mario Tennis Fever work folder, rebuilding a pack with an earlier
+  uam kept all 16,106 distinct compiled sources and produced a complete pack
+  (35,045 shaders, 0 failed).
+
 ## 0.1.5-win
 
 The native Windows build, synced with upstream Ounce2NX v0.1.5. Build your
