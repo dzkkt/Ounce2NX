@@ -149,7 +149,24 @@ def base_env():
     e["XDG_CACHE_HOME"] = os.path.join(TOOLS_DIR, "xdg-cache")
     e["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1"
     e["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    # Git for Windows' system config usually sets core.autocrlf=true; keep
+    # every external checkout LF so byte-for-byte license checks and patching
+    # behave as they do on Linux.
+    e["GIT_CONFIG_COUNT"] = "1"
+    e["GIT_CONFIG_KEY_0"] = "core.autocrlf"
+    e["GIT_CONFIG_VALUE_0"] = "false"
     return e
+
+
+def extract_lf_tree(path):
+    """Rewrite a git checkout's tracked files from its HEAD blobs (no CRLF
+    filters), so a previous CRLF checkout is normalized too."""
+    os.makedirs(TMP_DIR, exist_ok=True)
+    zp = os.path.join(TMP_DIR, "tree-%s.zip" % hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:8])
+    run(["git", "-C", path, "archive", "--format=zip", "-o", zp, "HEAD"])
+    with zipfile.ZipFile(zp) as zf:
+        zf.extractall(path)
+    os.remove(zp)
 
 
 def file_hash(path, algo="sha256"):
@@ -372,12 +389,20 @@ def fetch_gui_deps():
     bdir = os.path.join(ROOT, "external", "borealis")
     if not os.path.isdir(os.path.join(bdir, ".git")):
         os.makedirs(os.path.join(ROOT, "external"), exist_ok=True)
-        run(["git", "clone", "--quiet", BOREALIS_URL, bdir])
+        run(["git", "-c", "core.autocrlf=false", "clone", "--quiet", BOREALIS_URL, bdir])
+    # Keep the repository's LF line endings: collect-licenses.py compares its
+    # extracted license texts byte for byte, and a CRLF checkout breaks it.
+    run(["git", "-C", bdir, "config", "core.autocrlf", "false"])
     cur = run(["git", "-C", bdir, "rev-parse", "HEAD"], capture=True, check=False).stdout.strip()
     if cur != BOREALIS_COMMIT:
         run(["git", "-C", bdir, "fetch", "--quiet", "origin", BOREALIS_COMMIT], check=False)
         run(["git", "-C", bdir, "checkout", "--quiet", "--force", BOREALIS_COMMIT])
     run(["git", "-C", bdir, "submodule", "update", "--init", "--depth", "1", "library/lib/extern/SDL"])
+    # Rewrites any files an earlier CRLF checkout left behind (collect-licenses.py).
+    extract_lf_tree(bdir)
+    sdl = os.path.join(bdir, "library", "lib", "extern", "SDL")
+    if os.path.isdir(os.path.join(sdl, ".git")) or os.path.isfile(os.path.join(sdl, ".git")):
+        extract_lf_tree(sdl)
 
     pfd_dir = os.path.join(ROOT, "external", "portable-file-dialogs")
     for name, h in PFD_FILES:
@@ -493,6 +518,7 @@ def build_hacbrewpack(force=False):
     if cur != HBP_COMMIT:
         run(["git", "-C", src, "fetch", "--quiet", "--depth", "1", "origin", HBP_COMMIT])
         run(["git", "-C", src, "checkout", "--quiet", "--force", "FETCH_HEAD"])
+    extract_lf_tree(src)
 
     cfg_mk = os.path.join(src, "src", "config.mk")
     if not os.path.isfile(cfg_mk):
@@ -548,8 +574,9 @@ def build_hacbrewpack(force=False):
             "cnmt.o", "rsa.o"]
     inc = os.path.join(mbed_dir, "include").replace("\\", "/")
     libdir = os.path.join(mbed_dir, "library").replace("\\", "/")
+    # Quoted for the shell make runs recipes in: the checkout path may have spaces.
     run([make, "-C", hbp_src, f"-j{jobs}", *objs, "CC=gcc",
-         f"INCLUDE=-I{inc}"], env=e)
+         f'INCLUDE=-I"{inc}"'], env=e)
     built = os.path.join(hbp_src, "hacbrewpack.exe")
     run([os.path.join(w64, "gcc.exe"), "-static", "-o", built, *objs,
          f"-L{libdir}", "-lmbedcrypto"], cwd=hbp_src, env=e)
@@ -704,7 +731,6 @@ def build_switch_runtime(force=False):
         return p
 
     dkpp = msys_path(dkp)
-    venv_scripts = os.path.join(ensure_build_venv(), "Scripts")
     e = base_env()
     e["MSYSTEM"] = "MSYS"
     e["CHERE_INVOKING"] = "1"
@@ -777,7 +803,7 @@ def build_switch_runtime(force=False):
         sh_patch = os.path.join(shim_dir, "patch")
         with open(sh_patch, "w", encoding="utf-8", newline="\n") as f:
             f.write(f'#!/usr/bin/env bash\nexec "{msys_path(sys.executable)}" "{msys_path(py_patch)}" "$@"\n')
-    extra_bin = ":".join(msys_path(p) for p in (shim_dir, venv_scripts)) + ":"
+    extra_bin = msys_path(shim_dir) + ":"
 
     cmd = (
         f'export PATH="{extra_bin}{dkpp}/tools/bin:{dkpp}/devkitA64/bin:/usr/bin:$PATH" '
