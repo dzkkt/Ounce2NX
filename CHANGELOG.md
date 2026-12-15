@@ -3,6 +3,34 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.4.1-win
+
+The native Windows build, synced with upstream Ounce2NX v0.1.4.1. Build your
+titles and shader packs again for this version.
+
+### New
+
+- Everything from upstream v0.1.3, v0.1.4 and v0.1.4.1: **Texture detail**,
+  FXAA for DLSS games, more render sizes, **Remove…** and uninstalling games
+  from the SD card, per-game logs, Capcom RE Engine KPKA and Unreal Engine
+  `.pak` shader archives, lower input lag, faster Mario Tennis Fever, and the
+  stuck tower stage fix.
+- A Windows CI job builds, tests and uploads the portable zip and toolkit.
+
+### Fixed (Windows)
+
+- **Remove…** and **Uninstall game** over USB (MTP) now work on Windows too:
+  `WinMtpCard` supports folders (`is_dir`, `rmdir`).
+- The desktop app notices when the shader compiler changed for a pack chosen
+  by hand on Windows (`o2n-uam.exe`).
+- `scripts/build-windows.py` finds devkitPro inside MSYS2
+  (`<msys2>\opt\devkitpro`, such as `K:\msys64`), quotes paths passed to
+  hacBrewPack's make, normalizes external git checkouts to LF so license
+  checks match, and always lets `make app` decide whether the Switch runtime
+  and settings app are stale.
+- Shader pack builds run `o2n_gsfold.py` with UTF-8 and without a console
+  window flash.
+
 ## 0.1.4.1
 
 Build your titles again for this version.
