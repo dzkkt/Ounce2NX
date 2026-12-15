@@ -148,36 +148,85 @@ jobs:
           path: out/Ounce2NX-x86_64.AppImage
           if-no-files-found: error
 
+  windows:
+    # The native Windows portable app and toolkit, packed around the Switch
+    # runtime and settings app from the switch job. Needs no devkitPro on the
+    # runner: build-windows.py bootstraps its host tools in the checkout.
+    needs: switch
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/download-artifact@v8
+        with:
+          name: switch
+          path: .
+      - name: Build Windows tools, GUI and portable bundle
+        run: python scripts/build-windows.py --all --skip-switch-runtime
+      - name: Test the portable bundle
+        run: python scripts/test-win-bundle.py dist/Ounce2NX-windows-x86_64.zip --no-gui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolkit-windows-x86_64
+          path: |
+            dist/ounce2nx-toolkit-windows-x86_64.zip
+            dist/hacbrewpack-source-*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winbundle-windows-x86_64
+          path: dist/Ounce2NX-windows-x86_64.zip
+          if-no-files-found: error
+
   release:
     # Only for a tag, and only as a draft.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, appimage]
+    needs: [linux, appimage, windows]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      # Every system's toolkit zip straight into parts/. Without
-      # merge-multiple, v8 puts a single match there too, but several in
-      # subfolders (v4 always used subfolders), so the path would depend on
-      # how many systems there are.
+      # Named artifacts, each in its own folder: the Linux and Windows
+      # toolkits both carry hacbrewpack-source-<commit>.zip, which collide
+      # when several artifacts are merged into one folder.
       - uses: actions/download-artifact@v8
         with:
-          pattern: toolkit-*
-          path: parts
-          merge-multiple: true
+          name: toolkit-linux-x86_64
+          path: parts/linux
+      - uses: actions/download-artifact@v8
+        with:
+          name: toolkit-windows-x86_64
+          path: parts/windows
       - uses: actions/download-artifact@v8
         with:
           name: appimage-linux-x86_64
           path: appimage
+      - uses: actions/download-artifact@v8
+        with:
+          name: winbundle-windows-x86_64
+          path: winbundle
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          cp parts/*.zip dist/
+          cp parts/linux/ounce2nx-toolkit-linux-x86_64.zip dist/
+          cp parts/windows/ounce2nx-toolkit-windows-x86_64.zip dist/
           cp appimage/*.AppImage dist/
+          cp winbundle/*.zip dist/
+          # One shared hacBrewPack source archive, from the Linux toolkit.
+          for f in parts/linux/hacbrewpack-source-*.zip; do
+            b=$(basename "$f")
+            if [ -f "parts/windows/$b" ] && ! cmp -s "$f" "parts/windows/$b"; then
+              echo "note: $b differs in archive metadata between the Linux and Windows builds; keeping the Linux copy." >&2
+            fi
+            cp "$f" dist/
+          done
           # The sums of exactly these files (each system's job wrote its own).
           (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)
           # The version's list in CHANGELOG.md; without one, no release.
