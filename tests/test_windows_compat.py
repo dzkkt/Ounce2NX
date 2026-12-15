@@ -162,6 +162,45 @@ class TestWindowsCompat(unittest.TestCase):
                 self.assertTrue(eng.uam_changed("pokopia", {"uam": "0123456789abcdef"}))
             self.assertEqual(seen, [(uam_exe, "0123456789abcdef", None)])
 
+    def test_engine_chosen_pack_advice_resolves_windows_exe(self):
+        import types
+        from unittest import mock
+        os.makedirs(os.path.join(ROOT, ".tmp"), exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, ".tmp")) as td:
+            uam_exe = os.path.join(td, "external", "bin", "o2n-uam.exe")
+            os.makedirs(os.path.dirname(uam_exe), exist_ok=True)
+            with open(uam_exe, "wb") as f:
+                f.write(b"MZ")
+            packdir = os.path.join(td, "packs")
+            os.makedirs(packdir)
+            pack = os.path.join(packdir, "shaders.pack")
+            with open(pack, "wb") as f:
+                f.write(b"O2NSHPK1")
+            seen = []
+
+            def fake_reaches(uam, old, old_id):
+                seen.append((uam, old, old_id))
+                return True
+
+            fake_sb = types.SimpleNamespace(
+                read_uam_record=lambda p: ("0123456789abcdef", "oldid"),
+                uam_reaches=fake_reaches,
+            )
+            with mock.patch.object(o2n_engine, "REPO", td), \
+                    mock.patch.object(o2n_engine, "shbuild_mod", return_value=fake_sb), \
+                    mock.patch.object(o2n_engine, "job_dir", return_value=os.path.join(td, "job")):
+                advice = o2n_engine.chosen_pack_advice("pokopia", pack)
+            self.assertIsNotNone(advice)
+            self.assertEqual(seen, [(uam_exe, "0123456789abcdef", "oldid")])
+
+    def test_shbuild_gsfold_call_has_popen_kwargs(self):
+        with open(os.path.join(ROOT, "tools", "shaders", "o2n_shbuild.py"), encoding="utf-8") as f:
+            src = f.read()
+        i = src.index('GSFOLD, "--update"')
+        window = src[max(0, i - 120):i + 400]
+        self.assertIn('"-X", "utf8"', window)
+        self.assertIn("**popen_kwargs()", window)
+
     def test_uam_stamp_matches_changes_json_newest_id(self):
         import importlib.util
         import json

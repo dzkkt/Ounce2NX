@@ -83,6 +83,48 @@ class TestWinMtpCard(unittest.TestCase):
             card.mkdirs("/switch/ounce2nx/games/Pokémon/romfs")
         self.assertEqual(calls[0][:4], ["mkdir", "dev2", "s2", "/switch/ounce2nx/games/Pokémon/romfs"])
 
+    def test_win_mtp_card_is_dir_rmdir_and_remove_tree(self):
+        # The Remove feature (upstream v0.1.3) walks folders with
+        # is_dir/list/rmdir through Card.remove_tree.
+        dirs = {
+            "/switch/ounce2nx/games/test": ["a.bin", "empty"],
+            "/switch/ounce2nx/games/test/empty": [],
+        }
+        files = {"/switch/ounce2nx/games/test/a.bin": 4}
+        calls = []
+
+        def fake_run(args, check=True):
+            calls.append(args)
+            cmd, path = args[0], args[3]
+            if cmd == "info":
+                if path in dirs:
+                    return mock.Mock(returncode=0, stdout="dir 0\n", stderr="")
+                if path in files:
+                    return mock.Mock(returncode=0, stdout="file %d\n" % files[path], stderr="")
+                return mock.Mock(returncode=2, stdout="", stderr="")
+            if cmd == "list":
+                body = "".join(n + "\n" for n in dirs.get(path, []))
+                return mock.Mock(returncode=0, stdout=body, stderr="")
+            if cmd == "rm":
+                files.pop(path, None)
+                parent, _, name = path.rpartition("/")
+                if name in dirs.get(parent, []):
+                    dirs[parent].remove(name)
+                dirs.pop(path, None)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        card = o2n_card.WinMtpCard("dev2", "s2", "Switch SD", os.path.join(ROOT, ".tmp"))
+        with mock.patch.object(o2n_card, "mtp_run", side_effect=fake_run):
+            self.assertTrue(card.is_dir("/switch/ounce2nx/games/test"))
+            self.assertFalse(card.is_dir("/switch/ounce2nx/games/test/a.bin"))
+            self.assertFalse(card.is_dir("/switch/ounce2nx/nope"))
+            self.assertFalse(card.rmdir("/switch/ounce2nx/games/test"))  # not empty
+            card.remove_tree("/switch/ounce2nx/games/test")
+        self.assertEqual(dirs, {})
+        self.assertEqual(files, {})
+        self.assertTrue(any(c[0] == "rm" and c[3] == "/switch/ounce2nx/games/test" for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()

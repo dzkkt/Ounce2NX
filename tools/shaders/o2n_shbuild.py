@@ -1631,9 +1631,9 @@ def main():
         # The pass-through geometry shaders the replay can fold into plain
         # draws, beside the pack (entries for shaders not in this work dir
         # stay).
-        r = subprocess.call([sys.executable, "-I", GSFOLD, "--update",
+        r = subprocess.call([sys.executable, "-I", "-X", "utf8", GSFOLD, "--update",
                              os.path.join(os.path.dirname(os.path.abspath(opts.pack)), "shaders.gsfold"),
-                             gd])
+                             gd], **popen_kwargs())
         if r:
             die("o2n_gsfold.py failed (%d)" % r)
     # Everything written to the disk now: a machine that stops soon after

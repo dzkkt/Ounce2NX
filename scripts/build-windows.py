@@ -93,6 +93,44 @@ def die(msg):
     sys.exit("build-windows: " + msg)
 
 
+def msys2_root():
+    """The MSYS2 install whose /usr/bin has bash (and whose /opt/devkitpro
+    holds devkitPro, as the devkitPro pacman packages install it)."""
+    cands = []
+    for var in ("O2N_MSYS2_ROOT", "MSYS2_ROOT"):
+        if os.environ.get(var):
+            cands.append(os.environ[var])
+    dkp_env = os.environ.get("DEVKITPRO", "")
+    if dkp_env:
+        dkp_env = os.path.normpath(dkp_env)
+        parent = os.path.dirname(dkp_env)
+        if os.path.basename(parent).lower() == "opt":
+            cands.append(os.path.dirname(parent))
+        cands.append(dkp_env)
+    cands += [r"K:\msys64", r"C:\msys64"]
+    for c in cands:
+        if c and os.path.isfile(os.path.join(c, "usr", "bin", "bash.exe")):
+            return os.path.normpath(c)
+    return None
+
+
+def devkitpro_root():
+    """devkitPro root: $DEVKITPRO, C:\\devkitPro, or <msys>\\opt\\devkitpro."""
+    cands = []
+    if os.environ.get("DEVKITPRO"):
+        cands.append(os.environ["DEVKITPRO"])
+    cands.append(r"C:\devkitPro")
+    msys = msys2_root()
+    if msys:
+        cands.append(os.path.join(msys, "opt", "devkitpro"))
+    cands += [r"K:\msys64\opt\devkitpro", r"C:\msys64\opt\devkitpro"]
+    for c in cands:
+        if c and os.path.isdir(os.path.join(c, "devkitA64")) and \
+                os.path.isdir(os.path.join(c, "tools", "bin")):
+            return os.path.normpath(c)
+    return r"C:\devkitPro"
+
+
 def base_env():
     """Environment with every cache and temp directory confined to this repo."""
     for d in (TMP_DIR, TOOLS_DIR, CACHE_DIR,
@@ -540,9 +578,7 @@ def build_switch_tools(force=False):
     if not force and os.path.isfile(npdm_dst) and os.path.isfile(nacp_dst):
         print("build-windows: npdmtool.exe and nacptool.exe already present", flush=True)
         return
-    dkp = os.environ.get("DEVKITPRO") or r"C:\devkitPro"
-    if not os.path.isdir(dkp) and os.path.isdir(r"C:\devkitPro"):
-        dkp = r"C:\devkitPro"
+    dkp = devkitpro_root()
     dkp_npdm = os.path.join(dkp, "tools", "bin", "npdmtool.exe")
     dkp_nacp = os.path.join(dkp, "tools", "bin", "nacptool.exe")
     if os.path.isfile(dkp_npdm) and os.path.isfile(dkp_nacp):
@@ -645,18 +681,20 @@ def build_xlate(force=False):
 def build_switch_runtime(force=False):
     nso = os.path.join(ROOT, "build", "o2n-game.nso")
     nro = os.path.join(ROOT, "build", "Ounce2NX.nro")
-    if not force and os.path.isfile(nso) and os.path.isfile(nro):
-        elf = os.path.join(ROOT, "build", "o2n-game.elf")
-        if os.path.isfile(elf) and b"built without Ounce2NX's uam" not in open(elf, "rb").read():
-            print("build-windows: Switch runtime and settings app already built", flush=True)
-            return
+    # Always let make decide what is stale: a skipped build left an older
+    # runtime in build/ after the sources changed (a merged upstream, for one).
     fetch_gui_deps()
-    dkp = os.environ.get("DEVKITPRO") or r"C:\devkitPro"
-    if not os.path.isdir(dkp) and os.path.isdir(r"C:\devkitPro"):
-        dkp = r"C:\devkitPro"
-    bash = os.path.join(dkp, "msys2", "usr", "bin", "bash.exe")
-    if not os.path.isfile(bash):
-        die(f"devkitPro MSYS2 bash not found at {bash} (pass --skip-switch-runtime if prebuilt)")
+    dkp = devkitpro_root()
+    msys = msys2_root()
+    bash = ""
+    if msys:
+        bash = os.path.join(msys, "usr", "bin", "bash.exe")
+    if not bash or not os.path.isfile(bash):
+        old = os.path.join(dkp, "msys2", "usr", "bin", "bash.exe")
+        if os.path.isfile(old):
+            bash, msys = old, os.path.join(dkp, "msys2")
+        else:
+            die("MSYS2 bash not found (set O2N_MSYS2_ROOT, or pass --skip-switch-runtime if prebuilt)")
     print("build-windows: building Switch runtime (o2n-game.nso) and settings app (Ounce2NX.nro)", flush=True)
 
     def msys_path(p):
@@ -665,35 +703,30 @@ def build_switch_runtime(force=False):
             return "/" + p[0].lower() + p[2:]
         return p
 
+    dkpp = msys_path(dkp)
+    venv_scripts = os.path.join(ensure_build_venv(), "Scripts")
     e = base_env()
     e["MSYSTEM"] = "MSYS"
     e["CHERE_INVOKING"] = "1"
-    e["DEVKITPRO"] = "/opt/devkitpro"
+    e["DEVKITPRO"] = dkpp
     e["TMPDIR"] = msys_path(TMP_DIR)
     e["TEMP"] = TMP_DIR
     e["TMP"] = TMP_DIR
 
-    # If devkitPro's switch-glm header-only package isn't installed, unpack GLM 0.9.9.7
-    # into .tools/glm and expose it via CPLUS_INCLUDE_PATH (no writes to C:\devkitPro).
-    if not os.path.isfile(os.path.join(dkp, "portlibs", "switch", "include", "glm", "vec2.hpp")):
-        glm_dir = os.path.join(TOOLS_DIR, "glm")
-        if not os.path.isfile(os.path.join(glm_dir, "glm", "vec2.hpp")):
-            glm_tar = download(GLM_URL, os.path.join(CACHE_DIR, "glm-0.9.9.7.tar.gz"), GLM_SHA256)
-            os.makedirs(glm_dir, exist_ok=True)
-            with tarfile.open(glm_tar, "r:gz") as tf:
-                for member in tf.getmembers():
-                    parts = member.name.split("/", 1)
-                    if len(parts) < 2 or not parts[1]:
-                        continue
-                    member.name = parts[1]
-                    tf.extract(member, glm_dir)
-        e["CPLUS_INCLUDE_PATH"] = glm_dir.replace("\\", "/")
+    # src/settings/CMakeLists.txt now refuses to configure without
+    # devkitPro's switch-glm package; the .tools/glm fallback does not pass
+    # that check any more, so say what is missing plainly.
+    glm_h = os.path.join(dkp, "portlibs", "switch", "include", "glm", "vec2.hpp")
+    if not os.path.isfile(glm_h):
+        die(f"devkitPro's switch-glm package is missing ({glm_h}); install it with "
+            "devkitPro's pacman: dkp-pacman -S switch-glm")
 
     # devkitPro's MSYS2 often omits GNU patch and MSYS2 python3; provide tiny
     # wrappers in .tools/msys-bin/ so make app works out of the box on Windows.
     shim_dir = os.path.join(TOOLS_DIR, "msys-bin")
     os.makedirs(shim_dir, exist_ok=True)
-    if not os.path.isfile(os.path.join(dkp, "msys2", "usr", "bin", "python3.exe")):
+    msys_usr_bin = os.path.join(msys, "usr", "bin")
+    if not os.path.isfile(os.path.join(msys_usr_bin, "python3.exe")):
         sh_py3 = os.path.join(shim_dir, "python3")
         with open(sh_py3, "w", encoding="utf-8", newline="\n") as f:
             f.write(
@@ -704,7 +737,7 @@ def build_switch_runtime(force=False):
                 "done\n"
                 f'exec "{msys_path(sys.executable)}" "${{args[@]}}"\n'
             )
-    if not os.path.isfile(os.path.join(dkp, "msys2", "usr", "bin", "patch.exe")):
+    if not os.path.isfile(os.path.join(msys_usr_bin, "patch.exe")):
         py_patch = os.path.join(shim_dir, "o2n_patch.py")
         with open(py_patch, "w", encoding="utf-8", newline="\n") as f:
             f.write(
@@ -744,10 +777,10 @@ def build_switch_runtime(force=False):
         sh_patch = os.path.join(shim_dir, "patch")
         with open(sh_patch, "w", encoding="utf-8", newline="\n") as f:
             f.write(f'#!/usr/bin/env bash\nexec "{msys_path(sys.executable)}" "{msys_path(py_patch)}" "$@"\n')
-    extra_bin = msys_path(shim_dir) + ":"
+    extra_bin = ":".join(msys_path(p) for p in (shim_dir, venv_scripts)) + ":"
 
     cmd = (
-        f'export PATH="{extra_bin}/opt/devkitpro/tools/bin:/opt/devkitpro/devkitA64/bin:/usr/bin:$PATH" '
+        f'export PATH="{extra_bin}{dkpp}/tools/bin:{dkpp}/devkitA64/bin:/usr/bin:$PATH" '
         f'&& cd "{msys_path(ROOT)}" && make app'
     )
     run([bash, "-lc", cmd], env=e)

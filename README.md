@@ -25,13 +25,15 @@ Other games are untested.
   card reader
 - ffmpeg, if you want to re-encode a game's movies
 
-## Getting started on Linux
+## Getting started
 
-1. **Windows**: Download `Ounce2NX-windows-x86_64.zip` from [Releases](../../releases),
-   unzip it to any folder with enough free space, and double-click `Ounce2NX.exe`.
+1. Download the app for your system from [Releases](../../releases).
+
+   **Windows**: Download `Ounce2NX-windows-x86_64.zip`, unzip it to any folder
+   with enough free space, and double-click `Ounce2NX.exe`.
    (Portable mode keeps settings, shader work files, and outputs in `data/` next to `Ounce2NX.exe`.)
 
-   **Linux**: Download `Ounce2NX-x86_64.AppImage` from [Releases](../../releases) and
+   **Linux**: Download `Ounce2NX-x86_64.AppImage` and
    start it:
 
    ```bash

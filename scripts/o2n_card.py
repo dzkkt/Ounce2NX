@@ -733,12 +733,18 @@ class WinMtpCard(Card):
         return sorted(n.strip() for n in p.stdout.splitlines() if n.strip()) \
             if p.returncode == 0 else []
 
+    def _info(self, path):
+        return mtp_run(["info", self.device_id, self.storage_id, self._p(path)], check=False)
+
     def exists(self, path):
-        return mtp_run(["info", self.device_id, self.storage_id, self._p(path)],
-                       check=False).returncode == 0
+        return self._info(path).returncode == 0
+
+    def is_dir(self, path):
+        p = self._info(path)
+        return p.returncode == 0 and p.stdout.strip().split()[:1] == ["dir"]
 
     def size(self, path):
-        p = mtp_run(["info", self.device_id, self.storage_id, self._p(path)], check=False)
+        p = self._info(path)
         if p.returncode != 0:
             return None
         parts = p.stdout.strip().split()
@@ -761,6 +767,16 @@ class WinMtpCard(Card):
     def remove(self, path):
         return mtp_run(["rm", self.device_id, self.storage_id, self._p(owned(path))],
                        check=False).returncode == 0
+
+    def rmdir(self, path):
+        path = owned(path)
+        if not self.is_dir(path) or self.list(path):
+            return False
+        if mtp_run(["rm", self.device_id, self.storage_id, self._p(path)],
+                   check=False).returncode != 0:
+            return False
+        self.made = moved_away(self.made, self._p(path))
+        return True
 
     def mkdirs(self, path):
         target = self._p(owned(path))
