@@ -710,6 +710,9 @@ def build_switch_runtime(force=False):
     nro = os.path.join(ROOT, "build", "Ounce2NX.nro")
     # Always let make decide what is stale: a skipped build left an older
     # runtime in build/ after the sources changed (a merged upstream, for one).
+    if " " in os.path.abspath(ROOT):
+        die(f"the checkout path contains spaces ({ROOT}); devkitPro's make cannot build "
+            "the Switch runtime there. Move the checkout to a path without spaces.")
     fetch_gui_deps()
     dkp = devkitpro_root()
     msys = msys2_root()
@@ -804,11 +807,20 @@ def build_switch_runtime(force=False):
         with open(sh_patch, "w", encoding="utf-8", newline="\n") as f:
             f.write(f'#!/usr/bin/env bash\nexec "{msys_path(sys.executable)}" "{msys_path(py_patch)}" "$@"\n')
     extra_bin = msys_path(shim_dir) + ":"
+    path_export = f'export PATH="{extra_bin}{dkpp}/tools/bin:{dkpp}/devkitA64/bin:/usr/bin:$PATH"'
 
-    cmd = (
-        f'export PATH="{extra_bin}{dkpp}/tools/bin:{dkpp}/devkitA64/bin:/usr/bin:$PATH" '
-        f'&& cd "{msys_path(ROOT)}" && make app'
+    # build-settings.sh drives CMake and Ninja inside MSYS2; say what to
+    # install instead of failing with "build-settings: missing ninja".
+    probe = subprocess.run(
+        [bash, "-lc", f'{path_export} && command -v cmake >/dev/null 2>&1 && '
+                      'command -v ninja >/dev/null 2>&1'],
+        env=e, capture_output=True,
     )
+    if probe.returncode != 0:
+        die(f"MSYS2 at {msys} is missing cmake or ninja, needed for the settings app; "
+            "install them with: pacman -S --needed cmake ninja")
+
+    cmd = f'{path_export} && cd "{msys_path(ROOT)}" && make app'
     run([bash, "-lc", cmd], env=e)
     elf = os.path.join(ROOT, "build", "o2n-game.elf")
     if not os.path.isfile(elf) or not os.path.isfile(nso) or not os.path.isfile(nro):
