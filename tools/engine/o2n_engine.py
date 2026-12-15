@@ -2343,6 +2343,8 @@ def chosen_pack_advice(folder, pack):
     from before that record is checked for shaders a uam before the dFdy fix
     built (o2n_shpack.py old_dfdy_count), once per pack file."""
     uam = os.path.join(REPO, "external", "bin", "o2n-uam")
+    if not os.path.isfile(uam) and os.path.isfile(uam + ".exe"):
+        uam += ".exe"
     try:
         sb = shbuild_mod()
         old, old_id = sb.read_uam_record(pack)

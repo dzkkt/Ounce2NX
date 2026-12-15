@@ -78,12 +78,18 @@ AppImage records it as the repository its source comes from.
 ## Building on Windows
 
 With Visual Studio 2022 (C++ x64 workload), Python 3.10+, Git, and devkitPro
-(`devkitA64`, `libnx`, `deko3d`, `uam`, `switch-tools`) installed:
+(`devkitA64`, `libnx`, `deko3d`, `uam`, `switch-glm`, `switch-tools`) installed:
 
 ```powershell
 python scripts/build-windows.py --all
 python scripts/test-win-bundle.py dist/Ounce2NX-windows-x86_64.zip
 ```
+
+The builder finds devkitPro at `%DEVKITPRO%`, `C:\devkitPro`, or the devkitPro
+pacman packages' usual place inside MSYS2 (`<msys2>\opt\devkitpro`, for example
+`K:\msys64\opt\devkitpro`). MSYS2 itself is found at `%O2N_MSYS2_ROOT%`,
+`K:\msys64`, or `C:\msys64`. Everything but the devkitPro and MSYS2
+installation stays inside the checkout.
 
 `scripts/build-windows.py` keeps all downloads, portable build-only tools
 (`w64devkit`, `winflexbison`, portable `.NET 10 SDK` if needed, and a local

@@ -14,8 +14,9 @@ with `lz4` and `backports.zstd`.
 While `portable.txt` sits next to `Ounce2NX.exe`, all settings (`desktop.ini`),
 outputs, shader work files, and temporary files stay under `data/` beside the
 executable rather than `%APPDATA%` / `%LOCALAPPDATA%`. USB cable copying works
-natively via Windows Portable Devices (MTP). Optional: `ffmpeg` on `PATH` for
-re-encoding movies.
+natively via Windows Portable Devices (MTP), including **Remove…** (removing
+parts of a game or uninstalling it from the SD card). Optional: `ffmpeg` on
+`PATH` for re-encoding movies.
 
 ## AppImage
 
