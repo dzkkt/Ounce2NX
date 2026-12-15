@@ -4,7 +4,7 @@
 
 - Linux x86-64, or Windows x86-64 (see [Building on Windows](#building-on-windows)).
 - [devkitPro](https://devkitpro.org/) at `/opt/devkitpro` with devkitA64,
-  libnx, deko3d, uam and switch-tools.
+  libnx, deko3d, uam, switch-glm and switch-tools.
 - `make`, `git`, `patch`, `curl`, `sha256sum`, `python3` (with `venv`), a C
   and C++ compiler, `cmake` and `ninja`.
 - For the shader tools: `meson`, `bison`, `flex`, Python's `mako` module and
@@ -36,7 +36,7 @@ without it they stay off. Then edit `.env`:
 
 | Command | Result |
 |---|---|
-| `make` | `build/o2n-game.nso` (the runtime) and `build/Ounce2NX.nro` (the settings app) |
+| `make` | `build/o2n-game.nso` (the runtime) and `build/Ounce2NX.nro` (the settings app). The runtime's log names it by its build ID, so titles need building again only when its code changed |
 | `make shader-tools` | uam with Ounce2NX's patch, the shader translator and the extractor's Python, under `external/` |
 | `make gui` | the desktop app, `build/gui/ounce2nx-gui` |
 | `make game PROFILE=games/<folder>` | one game's title, `build/games/<Name>.nsp` |
@@ -100,6 +100,7 @@ already built.
 |---|---|
 | `Please set DEVKITPRO` | `source scripts/env.sh` |
 | deko3d or uam not found | install the devkitPro packages `deko3d` and `uam` |
+| `glm/vec2.hpp: No such file or directory` | install the devkitPro package `switch-glm` (a glm installed for the host does not reach the Switch compiler) |
 | `make game` says keys are missing | set `O2N_KEYS` to your keyset |
 | `hacbrewpack not found` | run `scripts/build-hacbrewpack.sh` |
 | The install stays at "checking" | the console lacks signature patches |

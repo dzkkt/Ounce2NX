@@ -25,7 +25,7 @@ Other games are untested.
   card reader
 - ffmpeg, if you want to re-encode a game's movies
 
-## Getting started
+## Getting started on Linux
 
 1. **Windows**: Download `Ounce2NX-windows-x86_64.zip` from [Releases](../../releases),
    unzip it to any folder with enough free space, and double-click `Ounce2NX.exe`.
@@ -72,6 +72,8 @@ If you prefer the Linux AppImage under WSL2 with Ubuntu:
 
 - The window needs the OpenGL drivers:
   `sudo apt install libgl1-mesa-dri`
+- File dialogs need zenity: `sudo apt install zenity`. Without it, you type
+  the path. A Windows path like `D:\switch\prod.keys` works too.
 - Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
 - WSL2 gets half of your PC's memory. If a shader pack build runs out of
   memory, give WSL2 more in WSL Settings and restart it with
@@ -131,6 +133,7 @@ Nintendo. Game names belong to their owners.
 - [libvpx](https://chromium.googlesource.com/webm/libvpx): movie decoding
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
+- Timothy Lottes' FXAA 3.11: the anti-aliasing algorithm
 - [borealis](https://github.com/xfangfang/borealis): the settings app and
   desktop app UI
 - [hacBrewPack](https://github.com/gayhearts/hacBrewPack) and

@@ -22,6 +22,9 @@
 #include "o2n/ipc.h"
 #include "o2n/layout.h"
 #include "o2n/loader.h"
+#include "o2n/lockspin.h"
+#include "o2n/nvn_cmd.h"
+#include "o2n/nvn_fmt.h"
 #include "o2n/log.h"
 #include "o2n/movie.h"
 #include "o2n/vdec.h"
@@ -37,13 +40,40 @@
 #include "o2n/util.h"
 #include "o2n/version.h"
 
-/* The commit the runtime was built from (app/Makefile writes it; "-dirty"
-   with uncommitted changes), so a log names its build. */
-#if __has_include("o2n_commit.h")
-#include "o2n_commit.h"
-#else
-#define O2N_COMMIT "unknown"
-#endif
+/* The log names the runtime's build by its linker build ID (the module ID
+   of its NSO), not by a commit: no git name in the runtime, so a commit that
+   leaves its code alone leaves its bytes alone, and the desktop app asks for
+   no title rebuild. app/Makefile lists each build ID with its commit in
+   private/runtime-builds.txt. switch.ld puts the GNU build-id note last in
+   rodata, before the page-aligned __relro_start (make check-build checks
+   this). */
+extern const u8 __relro_start[] __attribute__((visibility("hidden")));
+
+#define BUILD_ID_SHOWN 8 /* bytes of the 20 in the log */
+
+static void own_build_id(char *hex, size_t hexsz)
+{
+    static const u8 head[16] = { 4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0 };
+    static const char digits[] = "0123456789abcdef";
+    // As a number: the search reads before the symbol, in the rodata.
+    uintptr_t end = (uintptr_t)__relro_start;
+    o2n_snprintf(hex, hexsz, "unknown");
+    for (uintptr_t at = end - 36; at >= end - 0x1000 - 36; at -= 4) {
+        const u8 *p = (const u8 *)at;
+        size_t k = 0;
+        while (k < sizeof(head) && p[k] == head[k]) {
+            k++;
+        }
+        if (k == sizeof(head) && hexsz > 2 * BUILD_ID_SHOWN) {
+            for (k = 0; k < BUILD_ID_SHOWN; k++) {
+                hex[2 * k]     = digits[p[16 + k] >> 4];
+                hex[2 * k + 1] = digits[p[16 + k] & 15];
+            }
+            hex[2 * BUILD_ID_SHOWN] = 0;
+            return;
+        }
+    }
+}
 
 #define STACK_GUARD 0x4000
 #define CODE_GUARD 0x10000
@@ -76,10 +106,11 @@ typedef struct {
 
 static Boot g_b;
 /* The probe veneers' entries: game.ini's probes, then its present gate at
-   g_gate_slot and its scene GPU time hook at g_load_slot (O2N_PROBE_SLOTS:
-   none). */
+   g_gate_slot, its scene GPU time hook at g_load_slot and its frame steps
+   hook at g_steps_slot (O2N_PROBE_SLOTS: none). */
 static O2nPatch g_probes[O2N_PROBE_SLOTS];
 static uint32_t g_probe_n, g_gate_slot = O2N_PROBE_SLOTS, g_load_slot = O2N_PROBE_SLOTS;
+static uint32_t g_steps_slot = O2N_PROBE_SLOTS;
 /* Runtime address of the SDK's vibration "Nx compatible" flag, 0 if none. */
 static uint64_t g_vib_flag;
 static O2nGameBoot g_game_boot;
@@ -95,6 +126,9 @@ static uint8_t *read_file(const char *path, size_t *len, size_t limit)
     if (!f) {
         return NULL;
     }
+    /* One read: buffered, newlib reads the file a KiB per file system
+       request (nvn_dk.c open_unbuffered). */
+    setvbuf(f, NULL, _IONBF, 0);
     struct stat sb;
     if (fstat(fileno(f), &sb) != 0 || sb.st_size <= 0) {
         fclose(f);
@@ -725,7 +759,9 @@ static void log_heap_layout(uint64_t reserve)
 static void log_header(const O2nConfig *cfg, const char *game)
 {
     u32 hos = hosversionGet();
-    O2N_INFO("Ounce2NX %s runtime (build %s)", O2N_VERSION, O2N_COMMIT);
+    char build[2 * BUILD_ID_SHOWN + 1];
+    own_build_id(build, sizeof(build));
+    O2N_INFO("Ounce2NX %s runtime (build %s)", O2N_VERSION, build);
     O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", game);
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "
@@ -1046,7 +1082,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
 
     mkdir(O2N_SD_ROOT, 0777);
     mkdir(O2N_LOG_DIR, 0777);
-    snprintf(log_path, sizeof(log_path), "%s/last.log", O2N_LOG_DIR);
+    /* The game's own log folder; the shared one if it cannot be made. */
+    o2n_log_set_dir(game);
+    snprintf(log_path, sizeof(log_path), "%s/last.log", o2n_log_dir());
     /* log_level off: no last.log (the earlier logs stay as they are); the
        one-line summary for the settings app is still written. */
     if (cfg->log_level != O2N_LOG_OFF && !o2n_logfile_open(log_path)) {
@@ -1177,18 +1215,24 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              "in all) and needs a present_gate line",
              O2N_GAME_INFO_NAME, gi->present_gate_keep_bad_line, O2N_PGATE_KEEP_MAX);
     }
+    if (gi->frame_steps_bad_line) {
+        FAIL("%s line %u: frame_steps must be '<module>+0x<offset> 0x<word there> x<n> [max<k>] "
+             "[note]' with x0 to x15 and k 1 to %u (one line)",
+             O2N_GAME_INFO_NAME, gi->frame_steps_bad_line, O2N_PGATE_KMAX);
+    }
     if (gi->scene_gpu_time_bad_line) {
         FAIL("%s line %u: scene_gpu_time must be '<module>+0x<offset> 0x<word there> x<n> "
              "[over <p>/<n> under <p>/<n> hold <p>] [note]' with x0 to x15, under < hold < "
              "over (one line)",
              O2N_GAME_INFO_NAME, gi->scene_gpu_time_bad_line);
     }
-    /* The probe veneers: the probes, then the present gate and the scene GPU
-       time hook. */
+    /* The probe veneers: the probes, then the present gate, the scene GPU
+       time hook and the frame steps hook. */
     memcpy(g_probes, gi->probe, gi->probe_count * sizeof(g_probes[0]));
     g_probe_n = gi->probe_count;
     g_gate_slot = O2N_PROBE_SLOTS;
     g_load_slot = O2N_PROBE_SLOTS;
+    g_steps_slot = O2N_PROBE_SLOTS;
     if (gi->has_present_gate) {
         g_probes[g_probe_n] = gi->present_gate;
         g_gate_slot = g_probe_n++;
@@ -1197,13 +1241,17 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         g_probes[g_probe_n] = gi->scene_gpu_time;
         g_load_slot = g_probe_n++;
     }
+    if (gi->has_frame_steps) {
+        g_probes[g_probe_n] = gi->frame_steps;
+        g_steps_slot = g_probe_n++;
+    }
     if (gi->nvn_discard_bad_line) {
         FAIL("%s line %u: nvn_discard_pool must be a pool slot, 1 to 7",
              O2N_GAME_INFO_NAME, gi->nvn_discard_bad_line);
     }
     if (gi->texture_size_bad_line) {
-        FAIL("%s line %u: texture_size must be full, 2048, 1024 or 512", O2N_GAME_INFO_NAME,
-             gi->texture_size_bad_line);
+        FAIL("%s line %u: texture_size must be full, 2048, 1024, 512, 256 or 128",
+             O2N_GAME_INFO_NAME, gi->texture_size_bad_line);
     }
     if (gi->render_bad_line) {
         FAIL("%s line %u: render must be <width>x<height>, each 16 to 4096", O2N_GAME_INFO_NAME,
@@ -1217,6 +1265,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_max_anisotropy must be 1, 2, 4, 8 or 16", O2N_GAME_INFO_NAME,
              gi->max_aniso_bad_line);
     }
+    if (gi->scene_fxaa_bad_line) {
+        FAIL("%s line %u: scene_fxaa must be one line, [@<option>] on, its option declared above",
+             O2N_GAME_INFO_NAME, gi->scene_fxaa_bad_line);
+    }
     if (gi->barrier_l2_bad_line) {
         FAIL("%s line %u: gpu_barrier_l2 must be on, off or alternate", O2N_GAME_INFO_NAME,
              gi->barrier_l2_bad_line);
@@ -1225,6 +1277,31 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_bind_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
              gi->bind_cache_bad_line);
     }
+    if (gi->gs_fold_bad_line) {
+        FAIL("%s line %u: gpu_gs_fold must be off, on or alternate", O2N_GAME_INFO_NAME,
+             gi->gs_fold_bad_line);
+    }
+    if (gi->lock_spin_bad_line) {
+        FAIL("%s line %u: lock_spin must be off, on or alternate", O2N_GAME_INFO_NAME,
+             gi->lock_spin_bad_line);
+    }
+    if (gi->nvn_command_ask_bad_line) {
+        FAIL("%s line %u: nvn_command_ask must be driver, remember, spill or alternate",
+             O2N_GAME_INFO_NAME,
+             gi->nvn_command_ask_bad_line);
+    }
+    if (gi->swapchain_images_bad_line) {
+        FAIL("%s line %u: gpu_swapchain_images must be game, 2, 3 or 4", O2N_GAME_INFO_NAME,
+             gi->swapchain_images_bad_line);
+    }
+    if (gi->present_pacing_bad_line) {
+        FAIL("%s line %u: present_pacing must be off or on", O2N_GAME_INFO_NAME,
+             gi->present_pacing_bad_line);
+    }
+    if (gi->nvn_command_min_bad_line) {
+        FAIL("%s line %u: nvn_command_min must be 512, 1024, 2048, 4096, 8192 or 16384",
+             O2N_GAME_INFO_NAME, gi->nvn_command_min_bad_line);
+    }
     if (gi->clear_skip_bad_line) {
         FAIL("%s line %u: gpu_clear_skip must be on, off or alternate", O2N_GAME_INFO_NAME,
              gi->clear_skip_bad_line);
@@ -1232,6 +1309,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (gi->async_submit_bad_line) {
         FAIL("%s line %u: gpu_async_submit must be on or off", O2N_GAME_INFO_NAME,
              gi->async_submit_bad_line);
+    }
+    if (gi->sync_ahead_bad_line) {
+        FAIL("%s line %u: gpu_sync_ahead must be off, on or alternate", O2N_GAME_INFO_NAME,
+             gi->sync_ahead_bad_line);
+    }
+    if (gi->render_cond_bad_line) {
+        FAIL("%s line %u: gpu_render_condition must be on, off or alternate",
+             O2N_GAME_INFO_NAME, gi->render_cond_bad_line);
     }
     if (gi->tiled_cache_bad_line) {
         FAIL("%s line %u: gpu_tiled_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
@@ -1556,9 +1641,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             if (o2n_patch_is_nro(g->module)) {
                 continue;
             }
-            const char *what = i == g_gate_slot   ? "present_gate"
-                               : i == g_load_slot ? "scene_gpu_time"
-                                                  : "probe";
+            const char *what = i == g_gate_slot    ? "present_gate"
+                               : i == g_load_slot  ? "scene_gpu_time"
+                               : i == g_steps_slot ? "frame_steps"
+                                                   : "probe";
             wrc = install_at_entry(what, g, i, (uint64_t)(uintptr_t)o2n_probe_entry, true, gi,
                                    &t, rerr, sizeof(rerr));
             if (wrc == 0) {
@@ -1618,6 +1704,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                 t.patch_used += cave_bytes / 4;
             }
         }
+        /* The log reaches the card at each step from here to the game's
+           entry, so a hang in boot shows where it stopped. */
+        o2n_logfile_pump();
         /* Profile patches: last, so they are checked against the code as the
            game will run it. Those of an option set that is off are left out;
            the scene size words follow (o2n_patch_plan). */
@@ -1711,6 +1800,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         }
         O2N_INFO("rewrite done: %zu patch words used of %zu (rewrite+map %lu ms)", t.patch_used,
                  t.patch_cap, (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000));
+        o2n_logfile_pump();
         if (R_FAILED(rc)) {
             FAIL("MapProcessCodeMemory(0x%lx, 0x%lx bytes): 0x%x", (unsigned long)g_b.dst,
                  (unsigned long)g_b.lay.total_size, rc);
@@ -1733,6 +1823,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         }
         O2N_INFO("mapped %-8s at 0x%lx", ml->name, (unsigned long)(g_b.dst + ml->offset));
     }
+    o2n_logfile_pump();
     rc = svcSetProcessMemoryPermission(self, g_b.dst + g_b.lay.patch_offset, g_b.lay.patch_size,
                                        Perm_Rx);
     if (R_FAILED(rc)) {
@@ -1772,6 +1863,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_probe_set(g_probes, g_probe_n, gi->probe_if, gi->probe_if_count);
     o2n_probe_set_gate(g_gate_slot, gi->present_gate_reg);
     o2n_probe_set_load(g_load_slot, gi->scene_gpu_time_reg);
+    o2n_probe_set_steps(g_steps_slot, gi->frame_steps_reg);
     if (gi->has_scene_gpu_time) {
         O2nSceneChoice dc;
         bool dyn = o2n_scene_choice(gi, cfg, &dc) && dc.dyn;
@@ -1784,6 +1876,8 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         uint32_t fps = dc.fps;
         if (dyn && gi->has_present_gate) {
             fps = 60u / o2n_pgate_k_min(dc.fps, gi->present_gate_kmax);
+        } else if (dyn && gi->has_frame_steps) {
+            fps = 60u / o2n_pgate_k_min(dc.fps, gi->frame_steps_kmax);
         }
         o2n_nvn_scene_gpu_time_setup(dyn ? fps : 0, dc.aim, &hold);
         O2N_INFO("%s: scene GPU time at %s+0x%x (x%u): %s; hold: %s", O2N_GAME_INFO_NAME,
@@ -1803,6 +1897,8 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             uint32_t fps = lc.fps;
             if (gi->has_present_gate) {
                 fps = 60u / o2n_pgate_k_min(lc.fps, gi->present_gate_kmax);
+            } else if (gi->has_frame_steps) {
+                fps = 60u / o2n_pgate_k_min(lc.fps, gi->frame_steps_kmax);
             }
             o2n_nvn_scene_gpu_time_setup(fps, lc.aim, NULL);
         }
@@ -1832,6 +1928,15 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                      O2N_GAME_INFO_NAME, gi->present_gate_keep_n);
         }
     }
+    if (gi->has_frame_steps) {
+        o2n_nvn_frame_steps_setup(cfg->fps_limit, gi->frame_steps_kmax);
+        uint32_t kmax = o2n_pgate_k_max(gi->frame_steps_kmax);
+        O2N_INFO("%s: frame steps at %s+0x%x (x%u): the runtime gives each such frame its steps "
+                 "of the game, %u to %u, and holds it for %u refresh(es) (fps_limit %u)",
+                 O2N_GAME_INFO_NAME, gi->frame_steps.module, gi->frame_steps.offset,
+                 gi->frame_steps_reg, o2n_pgate_k_min(cfg->fps_limit, kmax), kmax,
+                 o2n_pgate_k_min(cfg->fps_limit, kmax), cfg->fps_limit);
+    }
     o2n_stall_set_samples(gi->stall_sample_s[0], gi->stall_sample_s[1]);
     o2n_nvn_set_discard_pool(gi->nvn_discard_pool);
     o2n_nvn_set_barrier_l2(gi->barrier_l2);
@@ -1842,11 +1947,84 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->bind_cache == O2N_BIND_CACHE_ON ? "" : ", in turns (alternate)",
                  gi->bind_cache == O2N_BIND_CACHE_ON ? "on" : "alternate");
     }
+    o2n_nvn_set_gs_fold(gi->gs_fold);
+    if (gi->gs_fold != O2N_GS_FOLD_OFF) {
+        O2N_INFO("%s: draws through pass-through geometry shaders with a recipe go out once "
+                 "per viewport with no geometry stage%s, once the GPU test shows the layer "
+                 "register at work (gpu_gs_fold %s)",
+                 O2N_GAME_INFO_NAME,
+                 gi->gs_fold == O2N_GS_FOLD_ON ? "" : ", in turns (alternate)",
+                 gi->gs_fold == O2N_GS_FOLD_ON ? "on" : "alternate");
+    }
+    g_o2n_lock_spin_mode = gi->lock_spin;
+    g_o2n_lock_spin_on = gi->lock_spin == O2N_LOCK_SPIN_ON;
+    if (gi->lock_spin != O2N_LOCK_SPIN_OFF) {
+        O2N_INFO("%s: before the kernel's wait for a game lock, the call gate checks the lock "
+                 "for %u us in case its owner frees it%s (lock_spin %s)",
+                 O2N_GAME_INFO_NAME, O2N_LOCK_SPIN_NS / 1000u,
+                 gi->lock_spin == O2N_LOCK_SPIN_ON ? "" : ", in turns (alternate)",
+                 gi->lock_spin == O2N_LOCK_SPIN_ON ? "on" : "alternate");
+    }
+    g_o2n_nvn_cmd_remember = gi->nvn_command_ask == O2N_NVN_ASK_REMEMBER;
+    if (g_o2n_nvn_cmd_remember) {
+        O2N_INFO("%s: when the game sets up a command buffer again, its first ask for command "
+                 "memory is for what the last round wrote, up to %u KiB (nvn_command_ask "
+                 "remember)",
+                 O2N_GAME_INFO_NAME, O2N_NVN_REMEMBER_MAX >> 10);
+    }
+    if (gi->swapchain_images) {
+        o2n_nvn_set_swapchain_images(gi->swapchain_images);
+        O2N_INFO("%s: gpu_swapchain_images: %u (screen images, whatever number of textures "
+                 "the game's window has)",
+                 O2N_GAME_INFO_NAME, gi->swapchain_images);
+    }
+    o2n_nvn_set_present_pacing(gi->present_pacing);
+    if (gi->present_pacing) {
+        O2N_INFO("%s: after each present the presenting thread sleeps while the present's wait "
+                 "for a swapchain image allows it, so the next frame begins later "
+                 "(present_pacing on)",
+                 O2N_GAME_INFO_NAME);
+    }
+    if (gi->nvn_command_min && gi->nvn_command_min != O2N_NVN_CMD_MIN_DEFAULT) {
+        o2n_nvn_set_command_min(gi->nvn_command_min);
+        g_o2n_nvn_cmd_min = gi->nvn_command_min;
+        O2N_INFO("%s: the device's least command memory is %u bytes, and the runtime asks the "
+                 "game's command memory callback for at least that (nvn_command_min; the "
+                 "Switch 2 driver's is %u)",
+                 O2N_GAME_INFO_NAME, gi->nvn_command_min, O2N_NVN_CMD_MIN_DEFAULT);
+    }
+    g_o2n_nvn_cmd_spill_alt = gi->nvn_command_ask == O2N_NVN_ASK_ALTERNATE;
+    g_o2n_nvn_cmd_spill = gi->nvn_command_ask == O2N_NVN_ASK_SPILL || g_o2n_nvn_cmd_spill_alt;
+    if (g_o2n_nvn_cmd_spill) {
+        o2n_gpu_arena_spill_hooks();
+        O2N_INFO("%s: a command buffer the game finalized and set up again goes on in the "
+                 "runtime's own memory when its command or control memory runs out, instead of "
+                 "the game's memory callback%s (nvn_command_ask %s)",
+                 O2N_GAME_INFO_NAME, g_o2n_nvn_cmd_spill_alt ? ", in turns" : "",
+                 g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill");
+    }
     o2n_nvn_set_async_submit(!gi->async_submit_off);
     if (gi->async_submit_off) {
         O2N_INFO("%s: each submit, queue fence, queue wait and present waits for the service "
                  "thread (gpu_async_submit off)",
                  O2N_GAME_INFO_NAME);
+    }
+    o2n_nvn_set_render_cond(gi->render_cond);
+    if (gi->render_cond != O2N_RENDER_COND_ON) {
+        O2N_INFO("%s: the game's conditional rendering %s (gpu_render_condition %s)",
+                 O2N_GAME_INFO_NAME,
+                 gi->render_cond == O2N_RENDER_COND_OFF
+                     ? "is off: everything is drawn"
+                     : "is on and off in turns (alternate)",
+                 gi->render_cond == O2N_RENDER_COND_OFF ? "off" : "alternate");
+    }
+    o2n_nvn_set_sync_ahead(gi->sync_ahead);
+    if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
+        O2N_INFO("%s: sync waits of frames that are not shown are answered before the GPU "
+                 "is done%s (gpu_sync_ahead %s)",
+                 O2N_GAME_INFO_NAME,
+                 gi->sync_ahead == O2N_SYNC_AHEAD_ON ? "" : ", in turns (alternate)",
+                 gi->sync_ahead == O2N_SYNC_AHEAD_ON ? "on" : "alternate");
     }
     o2n_nvn_set_clear_skip(gi->clear_skip);
     if (gi->clear_skip != O2N_CLEAR_SKIP_ON) {
@@ -1986,6 +2164,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              g_b.stack_dst, (unsigned long)g_o2n_gate.heap_reserve);
     log_memory("after map");
     log_heap_layout(g_o2n_gate.heap_reserve);
+    o2n_logfile_pump();
 
     if (cfg->boot_stop == O2N_STOP_MAP) {
         O2N_INFO("boot_stop = map: everything mapped; undoing");
@@ -2074,6 +2253,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  o2n_up_label(g_o2n_gfx.scene_upscale));
     } else if (gi->scene_upscale && !gi->upscale_group[0]) {
         O2N_ERR("game.ini: scene_upscale without an upscale group: it does nothing");
+    }
+    g_o2n_gfx.scene_fxaa = o2n_scene_fxaa(gi, cfg);
+    if (g_o2n_gfx.scene_fxaa) {
+        O2N_INFO("present: the runtime's FXAA on the scene before its upscale, in the DLSS "
+                 "stand-in or in place of the game's stretch (scene_fxaa%s%s; none if the FXAA "
+                 "check fails)",
+                 gi->scene_fxaa_opt ? ", option " : "",
+                 gi->scene_fxaa_opt ? gi->option[gi->scene_fxaa_opt - 1].name : "");
     }
     g_o2n_gfx.diagnostics = cfg->diagnostics;
     g_o2n_gfx.draw_timing = cfg->draw_timing;
