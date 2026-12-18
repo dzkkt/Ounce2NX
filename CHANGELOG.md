@@ -3,6 +3,64 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.6-win
+
+The native Windows build, synced with upstream Ounce2NX v0.1.6. Build your
+titles and shader packs again for this version (the upstream runtime and
+shader compiler changed).
+
+### New
+
+- Everything from upstream v0.1.6: experimental Mewgenics support, Pokopia
+  3.0.0 support (update 720896 beside 2.0.1a, 655360), DLC support from your
+  own dump, folder or NUP file, the Settings app's Console mode and
+  Performance profile, the Donkey Kong Bananza speed and stability fixes,
+  and the desktop app fixes (NSP packing with keysets from newer dump tools,
+  FTP copies of large games).
+- Carried over from the Windows 0.1.5 performance revisions: the Windows
+  shader compiler (`o2n-uam.exe`) links mimalloc 2.5.5, and shader pack
+  builds read and hash each GLSL source once in parallel and overlap each
+  translation chunk's file work with its translator.
+- A Windows CI job builds, tests and uploads the portable zip and toolkits.
+
+## 0.1.6
+
+Build your games again with this version.
+
+### New
+
+- Experimental Mewgenics support.
+- Pokopia 3.0.0 support.
+- DLC support: DLC from your own dump, a folder or a NUP file, goes to the
+  SD card with the game.
+- Settings app: Console mode tells a game it is in handheld or docked mode,
+  whatever mode the console is in. Handheld is the default, also on a
+  docked console.
+- Settings app: Performance profile picks each game's clocks in handheld
+  mode.
+
+### Improved
+
+- Donkey Kong Bananza: the ground draws faster.
+- Desktop app: the shader step finishes sooner when a game is built again.
+
+### Fixed
+
+- Donkey Kong Bananza: the game crashed or loaded forever on the way to
+  the next layer.
+- Donkey Kong Bananza: 4GB consoles ran out of memory after moving to the
+  next layer.
+- Games started in English on consoles set to Portuguese, Korean or
+  Chinese.
+- Desktop app: building the NSP failed with key files from newer dump
+  tools.
+- Desktop app: copying a large game over FTP could fail with a time-out.
+
+### Removed
+
+- Desktop app: the Handheld clocks choice. Performance profile in the
+  settings app replaces it.
+
 ## 0.1.5-r2-win
 
 Second performance revision of the Windows build 0.1.5, on top of
