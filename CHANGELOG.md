@@ -3,6 +3,44 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.6.2-win
+
+The native Windows build, synced with upstream Ounce2NX v0.1.6.1 and
+v0.1.6.2, on top of the Windows v0.1.6 build. Build your games and their
+shader packs again for this version.
+
+### New
+
+- Everything from upstream v0.1.6.1 and v0.1.6.2: Pokopia saves in DLC
+  areas grow through the title's save size limits, the runtime cuts huge
+  file reads into smaller buffers for lazy memory, and Donkey Kong
+  Bananza's banana icons draw correctly (texture array layers are clamped to
+  the bound texture's last layer).
+- Kept from the Windows v0.1.6 build: the shader compiler `o2n-uam.exe` links
+  mimalloc 2.5.5, and shader pack builds read and hash each GLSL source once
+  in parallel and overlap each translation chunk's file work with its
+  translator.
+- A Windows CI job builds, tests and uploads the portable zip and toolkits.
+
+## 0.1.6.2
+
+Build your games and their shader packs again with this version.
+
+### Fixed
+
+- Donkey Kong Bananza: banana icons in text showed as red balloons or flat
+  shapes.
+
+## 0.1.6.1
+
+Build your games again with this version.
+
+### Fixed
+
+- Pokopia: saving in the DLC areas failed with "not enough free storage
+  space".
+- Pokopia: the game could crash right after saving.
+
 ## 0.1.6-win
 
 The native Windows build, synced with upstream Ounce2NX v0.1.6. Build your
