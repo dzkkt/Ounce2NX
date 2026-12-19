@@ -6,6 +6,14 @@ dumps. Each game gets its own installable NSP.
 The game's code runs directly on the Switch 1. Ounce2NX fills in what the
 Switch 1 is missing and converts the game's shaders for its GPU.
 
+> **Windows fork:** This repository is
+> [dzkkt/Ounce2NX](https://github.com/dzkkt/Ounce2NX), a fork of
+> [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX) that adds the
+> native Windows portable app and fork-only Windows shader-build
+> optimizations. Game and runtime behavior follows upstream. See
+> [docs/windows-fork.md](docs/windows-fork.md) for what differs, release
+> naming, and how upstream releases are merged.
+
 ## Games (work in progress)
 
 - Pokopia
@@ -108,6 +116,8 @@ in [docs/usage.md](docs/usage.md).
 - [docs/gui.md](docs/gui.md): the desktop app
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
+- [docs/windows-fork.md](docs/windows-fork.md): the Windows fork, its
+  differences from upstream, release names and update policy
 - [docs/profile.md](docs/profile.md): game profiles
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/licences.md](docs/licences.md): third-party licences
