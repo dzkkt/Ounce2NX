@@ -5,8 +5,9 @@
 upstream runtime, games and tools, and adds a native Windows desktop build
 plus fork-only shader-build performance work.
 
-- Current base: upstream **v0.1.6.2** (which includes upstream **v0.1.6.1**)
-- Current Windows release: **v0.1.6.2-win**
+- Current base: upstream **v0.1.6.3** (which includes upstream **v0.1.6.1**
+  and **v0.1.6.2**)
+- Current Windows release: **v0.1.6.3-win**
 
 Game and runtime behavior comes from upstream. Desktop app, Windows
 packaging and shader-build tuning are where this fork differs. Fixes for
@@ -106,6 +107,7 @@ files that differ from upstream for a given release.
 
 | Tag | Meaning |
 |---|---|
+| `v0.1.6.3-win` | Native Windows build synced with upstream `v0.1.6.3` |
 | `v0.1.6.2-win` | Native Windows build synced with upstream `v0.1.6.2` (also includes `v0.1.6.1`) |
 | `v0.1.6-win` | Native Windows build synced with upstream `v0.1.6` |
 | `v0.1.5-r2-win` | Performance revision 2 of the Windows `v0.1.5` build |

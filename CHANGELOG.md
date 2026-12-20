@@ -3,6 +3,32 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+## 0.1.6.3-win
+
+The native Windows build, synced with upstream Ounce2NX v0.1.6.3, on top of
+the Windows v0.1.6.2 build. Build your games again for this version.
+
+### New
+
+- Everything from upstream v0.1.6.3: the title's display version is written
+  with at most three numbers (for example 0.1.6), fixing the Donkey Kong
+  Bananza crash at its menu; profiles with their own `display_version` are
+  checked against the same rule.
+- Kept from the Windows v0.1.6 build: the shader compiler `o2n-uam.exe` links
+  mimalloc 2.5.5, and shader pack builds read and hash each GLSL source once
+  in parallel and overlap each translation chunk's file work with its
+  translator.
+- A Windows CI job builds, tests and uploads the portable zip and toolkits.
+
+## 0.1.6.3
+
+Build your games again with this version.
+
+### Fixed
+
+- Donkey Kong Bananza: the game crashed at its menu with 0.1.6.1 and
+  0.1.6.2.
+
 ## 0.1.6.2-win
 
 The native Windows build, synced with upstream Ounce2NX v0.1.6.1 and
