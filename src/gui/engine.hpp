@@ -3,7 +3,6 @@
 #pragma once
 
 #include <deque>
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -27,7 +26,8 @@ struct Settings
     std::string pass;   // its password
     std::string keys;   // the keyset file: only its path is kept
     std::string work;   // where shader packs are built; empty: the engine's default
-    std::string output; // titles and shader packs (O2N_OUTPUT); empty: the defaults
+    std::string output; // shader packs, and titles without their own (O2N_OUTPUT); empty: the defaults
+    std::string titles; // titles (O2N_TITLES); empty: in the output folder, or the default
     // Shader pack builds (Settings): processes at once and memory for
     // compiles in GiB (empty: the builder's defaults), and "on" for the
     // better of two versions of each shader (empty or "off": one version),
@@ -40,18 +40,17 @@ struct Settings
     // "off": the Games list hides experimental games (profiles still being
     // made); anything else, empty included: it shows them (the default).
     std::string experimental;
+    // Frame generation's network, opt-in: the player's own Lossless.dll
+    // (Lossless Scaling's), passed to the engine as O2N_FG_DLL. Empty: none,
+    // and the engine reads, makes and copies nothing of it.
+    std::string losslessDll;
     // Downloaded checkouts whose code was confirmed: "<path>|<commit>".
     std::vector<std::string> trusted;
 };
 Settings& settings();
-// True when O2N_DATA_DIR is set or portable.txt exists next to the executable.
-bool isPortable();
-// UTF-8 path conversion and UTF-8 environment lookup (handles non-ASCII on Windows).
-std::filesystem::path u8Path(const std::string& s);
-std::string envVar(const char* name);
 // The app's own data folder (downloaded checkouts go to checkouts/ in it):
 // ~/.local/share/ounce2nx, %LOCALAPPDATA%\Ounce2NX, ~/Library/Application
-// Support/Ounce2NX, or <appDir>/data in portable mode.
+// Support/Ounce2NX.
 std::string dataDir();
 void loadSettings();
 bool saveSettings(std::string* error = nullptr);
@@ -79,9 +78,10 @@ std::string fetcherPath();
 // The command that starts Python, from the settings.
 std::vector<std::string> pythonCommand();
 
-// The version this app carries (the AppImage): share/ounce2nx/payload next
-// to its bin folder with payload.json, else empty. o2n_fetch.py bundled
-// installs it; nothing runs from it after that.
+// The version this app carries, a folder with payload.json, else empty:
+// payload beside the app (the Windows zip) or share/ounce2nx/payload next to
+// its bin folder (the AppImage). o2n_fetch.py bundled installs it; nothing
+// runs from it after that.
 std::string payloadDir();
 // Its commit, or empty.
 std::string payloadCommit();

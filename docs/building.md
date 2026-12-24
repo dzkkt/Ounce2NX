@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Linux x86-64, or Windows x86-64 (see [Building on Windows](#building-on-windows)).
+- Linux x86-64.
 - [devkitPro](https://devkitpro.org/) at `/opt/devkitpro` with devkitA64,
   libnx, deko3d, uam, switch-glm and switch-tools.
 - `make`, `git`, `patch`, `curl`, `sha256sum`, `python3` (with `venv`), a C
@@ -39,7 +39,7 @@ without it they stay off. Then edit `.env`:
 | `make` | `build/o2n-game.nso` (the runtime) and `build/Ounce2NX.nro` (the settings app). The runtime's log names it by its build ID, so titles need building again only when its code changed |
 | `make shader-tools` | uam with Ounce2NX's patch, the shader translator and the extractor's Python, under `external/` |
 | `make gui` | the desktop app, `build/gui/ounce2nx-gui` |
-| `make game PROFILE=games/<folder>` | one game's title, `build/games/<Name>.nsp` |
+| `make game PROFILE=games/<folder>` | one game's title, `build/games/<Name>.nsp` (needs its shader pack) |
 | `make check-cave` | checks that a profile's cave code (`games/*/asm`) matches its patch files |
 | `make check-public` | checks the tree for keys, game files and local paths |
 | `make clean` | removes build output |
@@ -47,14 +47,16 @@ without it they stay off. Then edit `.env`:
 Downloads, all into `external/`: borealis and hacBrewPack at fixed commits,
 Mbed TLS 2.16.12, portable-file-dialogs and the IBM Plex fonts (checked
 against their hashes), the uam source, the translator's NuGet packages, and
-the Python packages in `tools/shaders/requirements.txt`. No game data, keys
-or firmware.
+the Python packages in `tools/shaders/requirements.txt`. Release builds also
+fetch FFmpeg, libvpx and astc-encoder. No game data, keys or firmware.
 
 ## Release builds
 
 ```bash
 make
 O2N_XLATE_SELF_CONTAINED=1 make shader-tools
+scripts/build-ffmpeg.sh
+scripts/build-astc.sh
 python3 scripts/build-toolkit.py --out dist
 scripts/build-appimage.sh
 scripts/test-appimage.sh dist/Ounce2NX-x86_64.AppImage
@@ -65,42 +67,20 @@ AppImage, and `test-appimage.sh` checks it with no tools on the PATH.
 `build-appimage.sh` also needs `mksquashfs` and the development files SDL2
 needs for X11, Wayland and OpenGL (its header lists them).
 
-A release must be built on a system as old as Ubuntu 22.04: newer glibc
-versions are refused. The release workflow does this on GitHub Actions
-([gui.md](gui.md#prebuilt-tools)). For a local test on a newer system, add
-`--allow-libs` to `build-toolkit.py` and `build-appimage.sh`.
+The Windows zip is built on Linux (`O2N_TARGET=windows`,
+`scripts/build-windows.sh`), the macOS app on a Mac with Apple silicon
+(`scripts/build-macapp.sh`). The
+[release workflow](../.github/workflows/release.yml) shows every step for all
+three.
+
+Build the Linux files on a system as old as Ubuntu 22.04: newer glibc versions are
+refused. For your own use on a newer system, add `--allow-libs` to
+`build-toolkit.py` and `build-appimage.sh`.
 
 Release builds need a git checkout (a clone, not a downloaded archive):
-the toolkit and the AppImage are made for the commit checked out. Without
-a GitHub `origin` remote, set `O2N_APPIMAGE_REPO=<owner>/<repo>` first: the
-AppImage records it as the repository its source comes from.
-
-## Building on Windows
-
-With Visual Studio 2022 (C++ x64 workload), Python 3.10+, Git, and devkitPro
-(`devkitA64`, `libnx`, `deko3d`, `uam`, `switch-glm`, `switch-tools`) installed:
-
-```powershell
-python scripts/build-windows.py --all
-python scripts/test-win-bundle.py dist/Ounce2NX-windows-x86_64.zip
-```
-
-The builder finds devkitPro at `%DEVKITPRO%`, `C:\devkitPro`, or the devkitPro
-pacman packages' usual place inside MSYS2 (`<msys2>\opt\devkitpro`, for example
-`K:\msys64\opt\devkitpro`). MSYS2 itself is found at `%O2N_MSYS2_ROOT%`,
-`K:\msys64`, or `C:\msys64`, and needs its `cmake` and `ninja` packages for the
-settings app (`pacman -S --needed cmake ninja`). Keep the checkout in a path
-without spaces: devkitPro's make splits unquoted paths. Everything but the
-devkitPro and MSYS2 installation stays inside the checkout.
-
-`scripts/build-windows.py` keeps all downloads, portable build-only tools
-(`w64devkit`, `winflexbison`, portable `.NET 10 SDK` if needed, and a local
-`mako`/`meson` venv), caches, and temporary files strictly inside the checkout
-(`.tools/` and `.tmp/`). It outputs the runnable portable folder
-`dist/Ounce2NX-windows-x86_64/`, `dist/Ounce2NX-windows-x86_64.zip`,
-`dist/ounce2nx-toolkit-windows-x86_64.zip`, and `dist/SHA256SUMS`. Pass
-`--skip-switch-runtime` if `build/o2n-game.nso` and `build/Ounce2NX.nro` are
-already built.
+they are made for the commit checked out. Without a GitHub `origin` remote,
+set `O2N_APPIMAGE_REPO=<owner>/<repo>` first (`O2N_APP_REPO` for Windows and
+macOS).
 
 ## Troubleshooting
 

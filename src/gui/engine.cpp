@@ -71,7 +71,8 @@ std::string str(const fs::path& p)
 
 std::string env(const char* name)
 {
-    return envVar(name);
+    const char* v = std::getenv(name);
+    return v ? v : "";
 }
 
 std::string trim(const std::string& s)
@@ -93,7 +94,13 @@ std::string exePath()
 #elif defined(__APPLE__)
     char buf[4096];
     uint32_t size = sizeof(buf);
-    return _NSGetExecutablePath(buf, &size) == 0 ? std::string(buf) : "";
+    if (_NSGetExecutablePath(buf, &size) != 0) {
+        return "";
+    }
+    // As /proc/self/exe gives it: without links and "./".
+    std::error_code ec;
+    fs::path p = fs::canonical(fs::path(buf), ec);
+    return ec ? std::string(buf) : str(p);
 #else
     std::error_code ec;
     return str(fs::read_symlink("/proc/self/exe", ec));
@@ -165,8 +172,12 @@ void reader(std::shared_ptr<Job> job, std::vector<std::string> argv, EnvList env
                 return;
             }
             if (call.error) {
-                call.error("no_python", "Python could not be started (" + why + ").",
-                           "Install Python 3.10 or newer, or set its path under Setup.");
+                // The system's reason is in the log.
+                bool chosen = !settings().python.empty();
+                call.error("no_python",
+                           chosen ? "Python does not start: " + settings().python
+                                  : "Python not found",
+                           chosen ? "Choose Python 3.10 or newer" : "Install Python 3.10 or newer");
             }
             if (call.done) {
                 call.done(false);
@@ -201,14 +212,14 @@ void reader(std::shared_ptr<Job> job, std::vector<std::string> argv, EnvList env
                 refused = true;
                 job->proc.stop();
                 post([gen, call, proto] {
-                    std::string text = "This checkout's engine speaks protocol " +
-                                       (proto.empty() ? std::string("(none)") : proto) +
-                                       "; this app understands " +
-                                       std::to_string(PROTOCOL_MAJOR) + ".x.";
+                    std::string text = "The source folder needs another version of this app "
+                                       "(protocol " +
+                                       (proto.empty() ? std::string("none") : proto) + ", not " +
+                                       std::to_string(PROTOCOL_MAJOR) + ".x)";
                     logFor(call, LogLevel::Error, text);
                     if (gen == g_generation.load() && call.error) {
                         call.error("protocol", text,
-                                   "Use the app release that matches this checkout.");
+                                   "Use the app of the same release");
                     }
                 });
                 break;
@@ -232,10 +243,10 @@ void reader(std::shared_ptr<Job> job, std::vector<std::string> argv, EnvList env
             }
         } else if (!ended && !refused) {
             std::string text = "The engine stopped without an answer (exit " +
-                               std::to_string(code) + ").";
+                               std::to_string(code) + ")";
             logFor(call, LogLevel::Error, text);
             if (gen == g_generation.load() && call.error) {
-                call.error("engine_stopped", text, "The Activity page shows what it printed.");
+                call.error("engine_stopped", text, "See Activity for details");
             }
         }
         if (gen == g_generation.load() && call.done) {
@@ -266,53 +277,8 @@ Settings& settings()
     return g_settings;
 }
 
-std::filesystem::path u8Path(const std::string& s)
-{
-    return u8(s);
-}
-
-std::string envVar(const char* name)
-{
-#ifdef _WIN32
-    if (!name || !*name) {
-        return "";
-    }
-    std::wstring wn(name, name + std::strlen(name));
-    const wchar_t* wv = _wgetenv(wn.c_str());
-    if (!wv || !*wv) {
-        return "";
-    }
-    int n = WideCharToMultiByte(CP_UTF8, 0, wv, -1, nullptr, 0, nullptr, nullptr);
-    if (n <= 1) {
-        return "";
-    }
-    std::string out((size_t)(n - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wv, -1, out.data(), n, nullptr, nullptr);
-    return out;
-#else
-    const char* v = std::getenv(name);
-    return v ? v : "";
-#endif
-}
-
-bool isPortable()
-{
-    if (!env("O2N_DATA_DIR").empty()) {
-        return true;
-    }
-    std::string dir = appDir();
-    if (dir.empty()) {
-        return false;
-    }
-    std::error_code ec;
-    return fs::is_regular_file(u8(dir) / "portable.txt", ec);
-}
-
 std::string settingsFile()
 {
-    if (isPortable()) {
-        return str(u8(dataDir()) / "desktop.ini");
-    }
     fs::path base;
 #ifdef _WIN32
     std::string appdata = env("APPDATA");
@@ -329,19 +295,14 @@ std::string settingsFile()
 
 std::string dataDir()
 {
-    std::string overrideDir = env("O2N_DATA_DIR");
-    if (!overrideDir.empty()) {
-        return overrideDir;
-    }
-    if (isPortable()) {
-        return str(u8(appDir()) / "data");
-    }
     fs::path base;
 #ifdef _WIN32
     std::string local = env("LOCALAPPDATA");
     base = (local.empty() ? u8(env("USERPROFILE")) : u8(local)) / "Ounce2NX";
 #elif defined(__APPLE__)
-    base = u8(env("HOME")) / "Library" / "Application Support" / "Ounce2NX";
+    // Not in Application Support: the version in it may be built with make,
+    // which takes no path with a space.
+    base = u8(env("HOME")) / "Library" / "Ounce2NX";
 #else
     std::string xdg = env("XDG_DATA_HOME");
     base = (xdg.empty() ? u8(env("HOME")) / ".local" / "share" : u8(xdg)) / "ounce2nx";
@@ -442,6 +403,8 @@ void loadSettings()
             g_settings.work = v;
         } else if (k == "output") {
             g_settings.output = v;
+        } else if (k == "titles") {
+            g_settings.titles = v;
         } else if (k == "threads") {
             g_settings.threads = v;
         } else if (k == "memory") {
@@ -452,6 +415,8 @@ void loadSettings()
             g_settings.fixPack = v;
         } else if (k == "experimental") {
             g_settings.experimental = v;
+        } else if (k == "lossless_dll") {
+            g_settings.losslessDll = v;
         } else if (k == "trusted" && !v.empty()) {
             g_settings.trusted.push_back(v);
         }
@@ -484,11 +449,13 @@ bool saveSettings(std::string* error)
         f << "keys = " << g_settings.keys << "\n";
         f << "work = " << g_settings.work << "\n";
         f << "output = " << g_settings.output << "\n";
+        f << "titles = " << g_settings.titles << "\n";
         f << "threads = " << g_settings.threads << "\n";
         f << "memory = " << g_settings.memory << "\n";
         f << "best_of_two = " << g_settings.bestOfTwo << "\n";
         f << "fix_pack = " << g_settings.fixPack << "\n";
         f << "experimental = " << g_settings.experimental << "\n";
+        f << "lossless_dll = " << g_settings.losslessDll << "\n";
         for (const auto& t : g_settings.trusted) {
             f << "trusted = " << t << "\n";
         }
@@ -529,13 +496,6 @@ std::string findRepo()
     if (!payloadDir().empty()) {
         return "";
     }
-    std::string dir = appDir();
-    if (!dir.empty()) {
-        std::string bundled = str(u8(dir) / "checkout");
-        if (!enginePath(bundled).empty()) {
-            return bundled;
-        }
-    }
     std::vector<fs::path> starts;
     std::string exe = exePath();
     if (!exe.empty()) {
@@ -561,25 +521,23 @@ std::string findRepo()
 std::string appDir()
 {
     std::string exe = exePath();
-    return exe.empty() ? "" : str(u8(exe).parent_path());
+    if (exe.empty()) {
+        return "";
+    }
+    fs::path dir = u8(exe).parent_path();
+#ifdef __APPLE__
+    // An app's (Ounce2NX.app/Contents/MacOS): in Contents/Resources.
+    if (dir.filename() == "MacOS" && dir.parent_path().filename() == "Contents") {
+        dir = dir.parent_path() / "Resources";
+    }
+#endif
+    return str(dir);
 }
 
 std::vector<std::string> pythonCommand()
 {
     if (!g_settings.python.empty()) {
         return {g_settings.python};
-    }
-    std::string dir = appDir();
-    if (!dir.empty()) {
-        std::error_code ec;
-#ifdef _WIN32
-        fs::path bundled = u8(dir) / "python" / "python.exe";
-#else
-        fs::path bundled = u8(dir) / "python" / "bin" / "python3";
-#endif
-        if (fs::is_regular_file(bundled, ec)) {
-            return {str(bundled)};
-        }
     }
 #ifdef _WIN32
     return {"py", "-3"};
@@ -640,18 +598,16 @@ int run(const std::vector<std::string>& args, Call call)
         };
         if (call.error) {
             if (engine.empty() && g_settings.repo.empty()) {
-                call.error("no_repo", "No Ounce2NX checkout is chosen.",
-                           "Choose its folder under Setup.");
+                call.error("no_repo", "No Ounce2NX folder chosen", "Choose it in Setup");
             } else if (engine.empty()) {
                 call.error("repo_gone",
-                           g_settings.repo + " is no longer an Ounce2NX checkout (it has no "
-                                             "tools/engine/o2n_engine.py).",
-                           "Choose its folder again under Setup, or another one.");
+                           g_settings.repo + " is not an Ounce2NX folder any more",
+                           "Choose it again in Setup");
             } else {
                 call.error("untrusted",
-                           "This checkout was downloaded from " +
-                               checkoutSource(g_settings.repo) + " and is not confirmed yet.",
-                           "Confirm it under Setup before its code runs.");
+                           "The source folder was downloaded from " +
+                               checkoutSource(g_settings.repo),
+                           "Allow it in Setup");
             }
         }
         if (call.done) {
@@ -675,27 +631,12 @@ int run(const std::vector<std::string>& args, Call call)
     }
     if (!g_settings.work.empty()) {
         envs.emplace_back("O2N_WORK", g_settings.work);
-    } else if (isPortable()) {
-        fs::path pw = u8(dataDir()) / "work";
-        std::error_code ec;
-        fs::create_directories(pw, ec);
-        envs.emplace_back("O2N_WORK", str(pw));
     }
     if (!g_settings.output.empty()) {
         envs.emplace_back("O2N_OUTPUT", g_settings.output);
-    } else if (isPortable()) {
-        fs::path po = u8(dataDir()) / "output";
-        std::error_code ec;
-        fs::create_directories(po, ec);
-        envs.emplace_back("O2N_OUTPUT", str(po));
     }
-    if (isPortable()) {
-        fs::path pt = u8(dataDir()) / "tmp";
-        std::error_code ec;
-        fs::create_directories(pt, ec);
-        std::string ts = str(pt);
-        envs.emplace_back("TEMP", ts);
-        envs.emplace_back("TMP", ts);
+    if (!g_settings.titles.empty()) {
+        envs.emplace_back("O2N_TITLES", g_settings.titles);
     }
     if (!g_settings.threads.empty()) {
         envs.emplace_back("O2N_SHADER_JOBS", g_settings.threads);
@@ -708,6 +649,9 @@ int run(const std::vector<std::string>& args, Call call)
     }
     if (g_settings.fixPack == "on") {
         envs.emplace_back("O2N_SHADER_FIX_PACK", "1");
+    }
+    if (!g_settings.losslessDll.empty()) {
+        envs.emplace_back("O2N_FG_DLL", g_settings.losslessDll);
     }
     for (const auto& kv : {std::make_pair("O2N_FTP_HOST", &g_settings.host),
                            std::make_pair("O2N_FTP_PORT", &g_settings.port),
@@ -726,9 +670,14 @@ std::string payloadDir()
     if (dir.empty()) {
         return "";
     }
-    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
-    std::error_code ec;
-    return fs::is_regular_file(p / "payload.json", ec) ? str(p) : "";
+    for (const fs::path& p : {u8(dir) / "payload",
+                              u8(dir).parent_path() / "share" / "ounce2nx" / "payload"}) {
+        std::error_code ec;
+        if (fs::is_regular_file(p / "payload.json", ec)) {
+            return str(p);
+        }
+    }
+    return "";
 }
 
 static const json::Value& payloadJson()
@@ -780,13 +729,15 @@ int runFetch(const std::vector<std::string>& args, Call call)
     for (const auto& a : args) {
         shown += " " + a;
     }
+    if (!args.empty() && args[0] == "bundled") {
+        shown = "unpack the app's files"; // what it carries: no download
+    }
     addLog(LogLevel::Command, shown);
     std::string script = fetcherPath();
     if (script.empty()) {
         if (call.error) {
-            call.error("no_fetcher", "The download helper is missing (engine/o2n_fetch.py next "
-                                     "to the app).",
-                       "Install the app again.");
+            call.error("no_fetcher", "The download helper is missing (engine/o2n_fetch.py)",
+                       "Install the app again");
         }
         if (call.done) {
             call.done(false);
@@ -804,6 +755,9 @@ int runFetch(const std::vector<std::string>& args, Call call)
 #endif
     }
     argv.push_back("-I"); // isolated: ignores PYTHON* variables, so UTF-8 by -X
+    // No compiled modules beside the script and the app's Python: a file added
+    // to a macOS app breaks its signature.
+    argv.push_back("-B");
     argv.push_back("-X");
     argv.push_back("utf8");
     argv.push_back(script);

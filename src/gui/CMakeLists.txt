@@ -31,6 +31,17 @@ else()
     set(O2N_GUI_SYSTEM_SDL2_DEFAULT OFF)
 endif()
 option(O2N_GUI_SYSTEM_SDL2 "use the system's SDL2" ${O2N_GUI_SYSTEM_SDL2_DEFAULT})
+if(NOT O2N_GUI_SYSTEM_SDL2)
+    # borealis's own SDL2: without its audio (borealis plays none on the
+    # desktop: NullAudioPlayer).
+    set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+endif()
+
+# macOS: the oldest one the prebuilt tools run on (scripts/windows/env.sh).
+# borealis links CoreWLAN, which its code uses, only when one is set.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "oldest macOS" FORCE)
+endif()
 
 set(PLATFORM_DESKTOP ON CACHE BOOL "desktop" FORCE)
 set(USE_SDL2 ON CACHE BOOL "using sdl2" FORCE)
@@ -38,29 +49,15 @@ set(USE_SYSTEM_SDL2 ${O2N_GUI_SYSTEM_SDL2} CACHE BOOL "system SDL2" FORCE)
 set(USE_SYSTEM_FMT OFF CACHE BOOL "")
 set(USE_SYSTEM_TINYXML2 OFF CACHE BOOL "")
 set(USE_SYSTEM_TWEENY OFF CACHE BOOL "")
-# No console window behind the app on Windows.
+# borealis's own program targets only; this app is a Windows program
+# through WIN32_EXECUTABLE (below).
 set(WIN32_TERMINAL OFF CACHE BOOL "" FORCE)
-if(MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
 include(CMakeDependentOption)
 include(${BOREALIS_LIBRARY}/cmake/commonOption.cmake)
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
-if(MSVC)
-    # borealis's toolchain.cmake sets GCC flags (-O3 -Wall); restore MSVC defaults.
-    set(CMAKE_CXX_FLAGS_RELEASE "/MD /O2 /Ob2 /DNDEBUG")
-    set(CMAKE_CXX_FLAGS_DEBUG "/MDd /Zi /Ob0 /Od /RTC1")
-    string(REPLACE "/MD" "/MT" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
-    string(REPLACE "/MDd" "/MTd" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
-endif()
 
 project(o2n_gui C CXX)
-if(MSVC)
-    set(CMAKE_CXX_STANDARD 20)
-    add_compile_options(/utf-8)
-else()
-    set(CMAKE_CXX_STANDARD 17)
-endif()
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Read at configure time: a change of version.h configures the build again,
@@ -73,19 +70,25 @@ set(O2N_VERSION "${CMAKE_MATCH_1}")
 # Resources are read from ./resources/; the app changes to its own folder.
 set(BRLS_RESOURCES_DIR ".")
 add_subdirectory("${BOREALIS_LIBRARY}" borealis EXCLUDE_FROM_ALL)
-if(MSVC)
-    if(TARGET yogacore)
-        target_compile_options(yogacore PRIVATE /WX- /W0)
-    endif()
-    target_compile_definitions(borealis PUBLIC BOREALIS_USE_STD_THREAD=1)
-    target_compile_options(borealis PRIVATE /std:c++20 /W0)
-    target_include_directories(borealis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/win_compat")
-endif()
-if(MSVC AND TARGET yogacore)
-    target_compile_options(yogacore PRIVATE /WX-)
-endif()
 # Our notification manager in place of borealis's GPL-3.0 one.
 include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
+if(APPLE)
+    # borealis takes a graphics chip's OpenGL only. A Mac may have none (a
+    # virtual machine): macOS's own then draws the window.
+    set(O2N_SDL_VIDEO "${BOREALIS_LIBRARY}/lib/platforms/sdl/sdl_video.cpp")
+    file(READ "${O2N_SDL_VIDEO}" O2N_SDL_VIDEO_TEXT)
+    string(REPLACE "SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);" ""
+           O2N_SDL_VIDEO_ANY "${O2N_SDL_VIDEO_TEXT}")
+    get_target_property(O2N_BRLS_SOURCES borealis SOURCES)
+    set(O2N_BRLS_KEPT ${O2N_BRLS_SOURCES})
+    list(FILTER O2N_BRLS_KEPT EXCLUDE REGEX "/platforms/sdl/sdl_video\\.cpp$")
+    if(O2N_SDL_VIDEO_ANY STREQUAL O2N_SDL_VIDEO_TEXT OR O2N_BRLS_KEPT STREQUAL O2N_BRLS_SOURCES)
+        message(FATAL_ERROR "borealis's sdl_video.cpp has changed: src/gui/CMakeLists.txt needs a look")
+    endif()
+    file(WRITE "${CMAKE_BINARY_DIR}/borealis-any-opengl/sdl_video.cpp" "${O2N_SDL_VIDEO_ANY}")
+    set_property(TARGET borealis PROPERTY SOURCES ${O2N_BRLS_KEPT})
+    target_sources(borealis PRIVATE "${CMAKE_BINARY_DIR}/borealis-any-opengl/sdl_video.cpp")
+endif()
 
 # --- resources next to the executable ---------------------------------------
 set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
@@ -122,17 +125,6 @@ add_custom_command(OUTPUT "${O2N_FETCH}"
 add_custom_target(o2n_gui_resources DEPENDS "${O2N_RES_STAMP}" "${O2N_FETCH}")
 
 # --- the app ----------------------------------------------------------------
-set(O2N_GUI_EXTRA_SOURCES "")
-if(WIN32)
-    set(O2N_WIN_ICO "${CMAKE_BINARY_DIR}/ounce2nx.ico")
-    add_custom_command(OUTPUT "${O2N_WIN_ICO}"
-        COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/make-win-icon.py"
-                "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_WIN_ICO}"
-        DEPENDS "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_ROOT}/scripts/make-win-icon.py"
-        COMMENT "Generating Windows application icon")
-    add_custom_target(o2n_gui_icon DEPENDS "${O2N_WIN_ICO}")
-    list(APPEND O2N_GUI_EXTRA_SOURCES ounce2nx.rc)
-endif()
 add_executable(ounce2nx-gui
     main.cpp
     app.cpp
@@ -146,19 +138,16 @@ add_executable(ounce2nx-gui
     desk.cpp
     setup_tab.cpp
     games_tab.cpp
+    install.cpp
     icon.cpp
+    usb_driver.cpp
+    usb_access.cpp
     console_tab.cpp
     log_tab.cpp
     settings_tab.cpp
     ${O2N_SETTINGS_SRC}/kit.cpp
-    ${O2N_SETTINGS_SRC}/script.cpp
-    ${O2N_GUI_EXTRA_SOURCES})
+    ${O2N_SETTINGS_SRC}/script.cpp)
 add_dependencies(ounce2nx-gui o2n_gui_resources)
-if(WIN32)
-    add_dependencies(ounce2nx-gui o2n_gui_icon)
-    set_target_properties(ounce2nx-gui PROPERTIES OUTPUT_NAME "Ounce2NX")
-    target_include_directories(ounce2nx-gui PRIVATE "${CMAKE_BINARY_DIR}")
-endif()
 target_include_directories(ounce2nx-gui PRIVATE ${O2N_SETTINGS_SRC} ${PFD_DIR}
     ${O2N_ROOT}/third_party/stb)
 target_compile_definitions(ounce2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
@@ -169,7 +158,27 @@ else()
 endif()
 target_link_libraries(ounce2nx-gui PRIVATE borealis)
 if(WIN32)
-    target_link_libraries(ounce2nx-gui PRIVATE ole32 shell32 uuid)
+    target_link_libraries(ounce2nx-gui PRIVATE ole32 shell32 uuid setupapi cfgmgr32)
+    # A Windows program: no console window behind it (SDL's WinMain calls
+    # main, main.cpp).
+    set_target_properties(ounce2nx-gui PROPERTIES WIN32_EXECUTABLE ON)
+    # The manifest every Windows program of Ounce2NX carries
+    # (scripts/windows/o2n.manifest): narrow strings in UTF-8, so paths
+    # with any characters work. The icon (scripts/windows/make-icon.py) is
+    # Explorer's and, through SDL, the window's. The version is what the
+    # file's properties and the task manager show.
+    enable_language(RC)
+    string(REGEX MATCHALL "[0-9]+" O2N_VERSION_PARTS "${O2N_VERSION}.0.0.0")
+    list(SUBLIST O2N_VERSION_PARTS 0 4 O2N_VERSION_PARTS)
+    list(JOIN O2N_VERSION_PARTS "," O2N_VERSION_NUMBERS)
+    configure_file(o2n-gui.rc.in "${CMAKE_CURRENT_BINARY_DIR}/o2n-gui.rc" @ONLY)
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/o2n-gui.rc" PROPERTY OBJECT_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/ounce2nx.ico;${O2N_ROOT}/scripts/windows/o2n.manifest")
+    target_sources(ounce2nx-gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/o2n-gui.rc")
+    if(MINGW)
+        # Static: no MinGW DLL (libstdc++, libgcc, winpthreads) beside it.
+        target_link_options(ounce2nx-gui PRIVATE -static)
+    endif()
 endif()
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
