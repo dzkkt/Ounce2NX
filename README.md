@@ -6,14 +6,14 @@ dumps. Each game gets its own installable NSP.
 The game's code runs directly on the Switch 1. Ounce2NX fills in what the
 Switch 1 is missing and converts the game's shaders for its GPU.
 
-> **Windows fork:** This repository is
-> [dzkkt/Ounce2NX](https://github.com/dzkkt/Ounce2NX), a fork of
-> [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX) that follows
-> upstream releases with `-win` tags. Upstream v0.1.7 now ships its own
-> Windows and macOS apps and includes the shader-build optimizations the
-> fork previously carried, so this fork follows upstream. See
-> [docs/windows-fork.md](docs/windows-fork.md) for release names, the new
-> Windows layout and how to move from the earlier fork build.
+> **This fork is archived.** Upstream
+> [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX) now ships its own
+> native Windows and macOS apps, tests them in CI, and includes the
+> shader-build optimizations that were previously maintained here. This fork
+> has no changes beyond upstream, so it no longer publishes builds. Please
+> follow upstream for new releases. This repository is kept as an archive of
+> the earlier Windows fork work; see
+> [docs/windows-fork.md](docs/windows-fork.md) for the details.
 
 ## Games (work in progress)
 
@@ -98,8 +98,8 @@ in [docs/usage.md](docs/usage.md).
 - [docs/gui.md](docs/gui.md): the desktop app
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
-- [docs/windows-fork.md](docs/windows-fork.md): the Windows fork, its release
-  names and moving from the earlier Windows build
+- [docs/windows-fork.md](docs/windows-fork.md): why this fork is archived
+  and the history of its Windows work
 - [docs/profile.md](docs/profile.md): game profiles
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/licences.md](docs/licences.md): third-party licences

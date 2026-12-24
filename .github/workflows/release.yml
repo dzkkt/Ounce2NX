@@ -58,14 +58,11 @@ jobs:
       - name: Check the version
         run: |
           ver="$(sed -n 's/.*O2N_VERSION "\(.*\)".*/\1/p' include/o2n/version.h)"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$tag" != "$ver" ] && [ "$tag" != "$ver-win" ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$ver" ]; then
             echo "the tag is $GITHUB_REF_NAME, the version $ver" >&2
             exit 1
           fi
-          notes="$ver"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then notes="$tag"; fi
-          ./scripts/release-notes.sh "$notes" > /dev/null
+          ./scripts/release-notes.sh "$ver" > /dev/null
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -397,9 +394,7 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           # The version's list in CHANGELOG.md; without one, no release.
           ver="$(sed -n 's/.*O2N_VERSION "\(.*\)".*/\1/p' include/o2n/version.h)"
-          notes="$ver"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then notes="${GITHUB_REF_NAME#v}"; fi
-          ./scripts/release-notes.sh "$notes" > notes.md
+          ./scripts/release-notes.sh "$ver" > notes.md
           cat notes.md
       - name: Draft release
         if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.test }}

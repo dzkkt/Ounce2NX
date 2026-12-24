@@ -2,51 +2,6 @@
 
 What each release fixes, adds, improves or removes.
 
-## 0.1.7-win
-
-The native Windows fork release synced with upstream Ounce2NX v0.1.7. Build
-your games and their shader packs again with this version.
-
-### New
-
-- Desktop app: versions for Windows 10/11 and for Apple-silicon Macs (beta).
-  This fork now follows upstream's official Windows app; its earlier
-  MSVC-based Windows port and `data/` layout are retired (see
-  `docs/windows-fork.md`).
-- Donkey Kong Bananza: "Unlocked" frame-rate mode (the new default), any FPS
-  limit from 20 to 60, and frame generation using your own `Lossless.dll`
-  (Lossless Scaling 3.2.2 or 3.3).
-- Titles hold the game's files ("Runtime only" keeps them on the SD card as
-  before); small update titles when only Ounce2NX changed.
-- Desktop app: installs a title over USB or the network, a standalone NSP
-  installer on the Console page, and checks the dump for missing files.
-- Settings app: install titles, updates and DLC, transfer files over USB, a
-  Language setting per game, and Check files.
-- Start screen while a title loads (can be turned off).
-
-### Improved
-
-- Shader packs build faster, especially with little free memory: upstream now
-  includes the GLSL read/hash once in parallel, chunked translation overlap
-  and mimalloc 2.5.5 for the shader compiler on every platform, plus
-  same-input translation dedup, compressed caches and memory-aware
-  scheduling. This supersedes the fork's v0.1.5-r1/r2 Windows changes.
-- Desktop app and Settings app: new clearer layout; ffmpeg and .NET bundled.
-- Games take less space on the console: compressed shader packs and replaced
-  movies, menu pictures and shaders.
-- Donkey Kong Bananza: higher, steadier frame rate, fewer memory stutters,
-  and map render resolution/upscaling.
-
-### Fixed
-
-- Donkey Kong Bananza: 20 fps after a heavy scene; crashes when memory ran
-  out or too many threads started.
-- Desktop app: titles went missing after an app update.
-
-### Removed
-
-- Donkey Kong Bananza: "Hold 30 fps" mode ("Unlocked" replaces it).
-
 ## 0.1.7
 
 Build your games and their shader packs again with this version.

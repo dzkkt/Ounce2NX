@@ -11,9 +11,6 @@ games/*/copied.json
 # Build output
 build/
 app/build/
-dist/
-.tools/
-.tmp/
 *.elf
 *.map
 *.nro
